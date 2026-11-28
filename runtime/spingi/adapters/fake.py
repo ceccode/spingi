@@ -2,19 +2,26 @@
 
 Simulates the few things that matter to the runtime: pose, battery, e-stop, speed clamp,
 optional latency, optional watchdog. Records every call in `calls`.
+
+Its robot time is the wall clock, while the time "as if" it walked (`sim_time_s`) goes into the episode. A robot
+that serves a shift needs hours to pass at once: with `simulated_time` its clock is that "as if" time, which walking
+and waiting move (ADR-0032).
 """
 
 from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 from typing import Literal
 
+from spingi.core.clock import SteppedClock, WallClock
 from spingi.core.ports import (
     ALL_CAPABILITIES,
     Arm,
     Capability,
     CapabilityMissing,
+    EventSink,
     Frame,
     GripResult,
     JointState,
@@ -22,6 +29,9 @@ from spingi.core.ports import (
     RobotEstopped,
 )
 from spingi.core.types import Pose2D, Pose3D
+from spingi.robots import Battery
+
+WAIT_STEP_S = 0.25  # with a simulated clock, a wait passes in steps the safety monitor beats between
 
 EstopEngaged = RobotEstopped  # kept as an alias for existing imports
 
@@ -37,10 +47,12 @@ class FakeAdapter:
         battery_pct: float = 100.0,
         speed_cap: float = 1.0,
         walk_delay_s: float = 0.0,
-        battery_drain_per_m: float = 0.5,
+        battery_drain_per_m: float = Battery().drain_pct_per_m,
+        charge_pct_per_s: float = Battery().charge_pct_per_s,
         watchdog_ms: int | None = None,
         clock=time.monotonic,
         capabilities: frozenset[Capability] = ALL_CAPABILITIES,
+        simulated_time: bool = False,
     ) -> None:
         self.capabilities = capabilities
         self.pose = start or Pose2D(x=0.0, y=0.0, yaw=0.0)
@@ -48,9 +60,14 @@ class FakeAdapter:
         self.speed_cap = speed_cap
         self.walk_delay_s = walk_delay_s
         self.battery_drain_per_m = battery_drain_per_m
+        self.charge_pct_per_s = charge_pct_per_s
         self.watchdog_ms = watchdog_ms
-        self._clock = clock
-        self._last_heartbeat = clock()
+        self.simulated_time = simulated_time
+        self._stepped = SteppedClock(lambda: self.sim_time_s) if simulated_time else None
+        self._clock = (lambda: self.sim_time_s) if simulated_time else clock  # the watchdog counts robot time
+        self.sim_time_s = 0.0  # advances by distance/speed on each walk_to: time "as if" it were walking
+        self._t0 = 0.0  # when the current recording began
+        self._last_heartbeat = self._clock()
         self.estopped = False
         self.blocked_by: str | None = None  # 'watchdog' when the watchdog stopped the last move
         self.stop_called = 0
@@ -60,7 +77,6 @@ class FakeAdapter:
         self._frame_counter = 0
         self.gripper_closed = False
         self.grasp_fails = False
-        self.sim_time_s = 0.0  # advances by distance/speed on each walk_to: time "as if" it were walking
         self.trajectory: list[dict] = []
         self._sample()
 
@@ -84,6 +100,9 @@ class FakeAdapter:
         self.pose = pose
         self.mode = "idle"
         self._sample()
+        if self._stepped is not None:  # the time jumped: the safety monitor looks again before the next command
+            self._stepped.advance()
+            await asyncio.sleep(0)
 
     async def stop(self) -> None:
         self._record("stop")
@@ -137,14 +156,37 @@ class FakeAdapter:
 
     @property
     def clock(self):
-        """The fake moves instantly, so its robot time is wall-clock time."""
-        from spingi.core.clock import WallClock
-
-        return WallClock()
+        """The fake moves instantly, so its robot time is wall-clock time; with `simulated_time`, the time "as if"."""
+        return self._stepped if self._stepped is not None else WallClock()
 
     def set_speed_limit(self, max_speed: float) -> float:
         self.speed_cap = min(self.speed_cap, max_speed)
         return self.speed_cap
+
+    # --- standing between plans (a shift, ADR-0032) ----------------------------
+    async def wait(self, seconds: float, charging: bool = False) -> None:
+        """Stands still for `seconds`; on the dock the battery fills. With a simulated clock the time passes at once,
+        in steps the safety monitor beats between; otherwise it is waited."""
+        self._record("wait", seconds=seconds, charging=charging)
+        end = self.sim_time_s + seconds
+        while self.sim_time_s < end - 1e-9:
+            step = min(WAIT_STEP_S, end - self.sim_time_s) if self._stepped is not None else end - self.sim_time_s
+            if self._stepped is None:
+                await asyncio.sleep(step)
+            self.sim_time_s += step
+            if charging:
+                self.battery_pct = min(100.0, self.battery_pct + step * self.charge_pct_per_s)
+            if self._stepped is not None:
+                self._stepped.advance()
+                await asyncio.sleep(0)
+        self.sim_time_s = max(self.sim_time_s, end)  # the sum of the steps can fall a hair short of the end
+        self._sample()
+
+    def begin_recording(self, record_dir: Path | None, log: EventSink | None) -> None:
+        """The next episode's trajectory, with times from now. The fake writes no frames and no events of its own."""
+        self._t0 = self.sim_time_s
+        self.trajectory = []
+        self._sample()
 
     # --- lifecycle ---------------------------------------------------------
     def close(self) -> None:
@@ -152,7 +194,7 @@ class FakeAdapter:
 
     def recording(self) -> Recording:
         """The trajectory, sampled at each move rather than at a fixed rate, and the time the moves took."""
-        return Recording(trajectory=self.trajectory, sim_time_s=self.sim_time_s)
+        return Recording(trajectory=self.trajectory, sim_time_s=self.sim_time_s - self._t0)
 
     def reset_estop(self) -> None:
         """Manual reset, like the physical button. Not exposed to the runtime."""
@@ -166,7 +208,7 @@ class FakeAdapter:
     def _sample(self) -> None:
         self.trajectory.append(
             {
-                "t": round(self.sim_time_s, 3),
+                "t": round(self.sim_time_s - self._t0, 3),
                 "robot": {"x": self.pose.x, "y": self.pose.y, "yaw": self.pose.yaw, "mode": self.mode},
                 "battery_pct": round(self.battery_pct, 2),
             }

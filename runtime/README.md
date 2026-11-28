@@ -44,6 +44,9 @@ spingi scenes [--show NAME]
 spingi plans [--show NAME]
 spingi check <scene.yaml> [--plan plan.yaml] [--robot g1|go2] [--strict]
 spingi map <scene.yaml> [--plan plan.yaml] [--out map.png]
+spingi shift <site.yaml> [--for 8h] [--mode fake|kinematic|physics|realistic] [--seed K] [--on-failure abort|skip|retry]
+             [--runs-dir D] [--zip] [--check] [--json] [--quiet]
+spingi sites [--show NAME]
 spingi mcp [--root DIR] [--runs-dir DIR]
 spingi --version
 ```
@@ -303,6 +306,50 @@ With `--realistic` the robot also does not know exactly where it is (ADR-0016): 
 
 Without the tags the yard patrol drifts by more than a metre: the Go2 walks off the side of the ramp, stops short of a waypoint, or inspects the wrong spot and reports a gauge or a sign missing while it is there. With them it finishes every run, about 25 % slower because it stops to look and walks the difference after each correction. Errors of 0.4 to 0.9 m before a correction are what a few per cent of drift gives over the legs of these scenes, and the robot does not act on them: where a tag is in view, it corrects them before it inspects or picks. On the test track the Go2 fails only at the steps, as in `--physics`. The drift figures are rough figures for a legged robot, not measurements of a Go2; they will be replaced by the robot's own in the lab (M4.1).
 
+## Shifts
+
+A run is one plan. A **shift** keeps one robot in its scene for hours and serves the missions a schedule puts in its queue, going back to its dock to charge in between (ADR-0032). A **site** file says what the shift serves:
+
+```yaml
+scene: yard_outdoor
+robot: go2
+dock: dock                                   # a location of the scene; default: where the robot starts
+missions:
+  patrol: { plan: yard_patrol, priority: 1 } # one plan file per mission
+triggers:
+  - { every: 15m, mission: patrol }          # first: 0m by default
+battery: { floor_pct: 20 }                   # a mission starts only if the battery stays above this
+```
+
+```bash
+uv run spingi shift yard_shift --check
+```
+
+```bash
+uv run spingi shift yard_shift --for 8h --zip
+```
+
+```
+[0:01:39] mission patrol           SUCCESS  battery 66 %  r-20261128-...
+[0:16:39] mission patrol           SUCCESS  battery 66 %  r-20261128-...
+...
+COMPLETED · 32/32 missions succeeded · 0 transits · late at most 0 s · battery at least 66 % (floor 20 %) · 2159 m walked · 7:46:39 simulated in 169 s
+report: runs/s-20261128-.../shift.json
+```
+
+That is the gliding base. Walking (`--mode physics`, seed 0, 220 s), the same shift ends at 6:47 as `ESTOP`: 26 of 28 patrols succeed; the Go2 gets stuck once on the kerb, goes back to its dock and carries on, then a foot catches in the ground as it turns on its dock and it goes down, twisted on its legs. It has not tipped over, but its base stays low, and after a second that is a fall (ADR-0033). Thirty-two walking rounds in a row show what a benchmark of ten does not.
+
+How a shift works:
+
+- **Every mission is a run** on a robot that already stands somewhere: validated by the executor, watched by its own safety monitor, with its own episode, its times from zero. The viewer replays it like any other.
+- **Missions begin where plans begin**, at the location the robot starts at (a site whose scene has none is refused). A robot that is elsewhere, on a dock away from it or after a mission that stopped halfway, is first brought there by a **transit**: a generated `navigate` over the shortest chain of straight legs between locations that clear the obstacles, recorded as an episode too.
+- **The dock and the battery.** Between missions the robot waits on its dock, charging. A mission whose legs and walk back to the dock would take the battery under the floor (with 20 % of margin) waits for the charge, and starts late: the report says how late. The figures, 0.5 % per metre walked and 0.05 % per second on the dock, are placeholders in the robot profile until the first robot.
+- **The queue.** Missions due together go by priority, then by when they were due; a mission due again while it still waits is queued once (`merged`). Nothing interrupts a running mission yet: alarms as triggers and interruption between steps come next.
+- **When it stops.** A mission that fails does not end the shift: the robot goes back to its dock and the next mission is tried. An e-stop or a fall ends it (`ESTOP`), and so does a robot that cannot get back to where missions begin or to its dock (`STRANDED`): a person must look at it. Missions still waiting are reported as not started.
+- **Time is the robot's.** In simulation waiting costs nothing: eight hours of the yard patrol, walking, take a few minutes; on the fake robot, a fraction of a second.
+
+`--check` says whether the shift can run: every plan valid for the scene and the robot, the dock reachable, each mission within one charge, and what each mission walks and takes. The shift leaves `runs/<shift id>/` with an episode folder per mission and transit, `shift.json` (the report) and `shift.jsonl` (its events), described in [docs/episode-format.md](https://github.com/ceccode/spingi/blob/main/docs/episode-format.md#a-shift). In Python: `api.check_site(site)` and `api.run_shift(site, "8h", mode="physics")`.
+
 ## Export to LeRobot
 
 `spingi export lerobot` turns episodes into a LeRobotDataset v3.0 folder (ADR-0009): `meta/info.json`, `meta/stats.json`, `meta/tasks.parquet`, `meta/episodes/…parquet`, `data/…parquet`. Each frame, at 10 Hz, has `observation.state` and `action` as base x, y, yaw and gripper state (the action is the next state), the plan description as the task, and `next.done` / `next.success` from the outcome. Camera images are not exported yet: the frames the runtime takes come one per inspection, not at a fixed rate; the head camera's video of `--camera-video` is at a fixed rate and is what a later version will export. `robot_type` in `info.json` is the profile of the episodes; episodes of different robots are refused in one dataset. Checked against lerobot 0.6.1: the exported folder loads with `LeRobotDataset(repo_id, root=...)`. Folders without a `manifest.json` are refused, as are trajectories that end outside 0 to 24 hours. Requires the `export` extra (pandas, pyarrow), installed by `make setup`.
@@ -357,6 +404,8 @@ print(report.summary.viewer)          # how to open the run in the viewer
 | `parse_plan(text or mapping)`, `check_plan(plan, scene, robot)` | A plan from data; what a run would refuse, in the run's own words, and what the plan would meet in the scene |
 | `run(plan, scene, robot=, mode=, ...)`, `arun(...)` | One run: its status, its episode, a summary with every step, the timeline, the metrics and the frames |
 | `bench(plan, scene, runs=, ...)`, `abench(...)` | Many runs and the sim-to-real gate: `report.passed` |
+| `sites()`, `read_site(name)`, `check_site(site)`, `site_schema()` | What a shift serves, and whether it can run |
+| `run_shift(site, duration, mode=, ...)`, `arun_shift(...)` | One robot serving a site's schedule: every mission and transit, the charges, the totals |
 | `episodes()`, `episode_summary(run)`, `events(run, kinds=, offset=, limit=)`, `frame(run, ref)` | What happened in a run, by run id, `latest` or folder |
 
 `mode` says how close to the real robot the run is: `fake` (the in-memory robot, the default of `run`), `kinematic` (MuJoCo, the base glides), `physics` (the robot walks), `realistic` (walking with drifting odometry, a noisy camera and tags read from frames). A scene or a plan is named as on the command line; a plan can also be a mapping or a `TaskPlan`. A step that needs a person gets `on_failure` (`abort` by default) as the answer. Nothing is printed, and what cannot start raises before a run folder is made: `api.PlanError`, `api.SceneError`, `api.UnknownSample`, `ValueError`. In a program with an event loop use `arun` and `abench`; cancelling the task stops the robot, ends the run as aborted and still writes the episode.

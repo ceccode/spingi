@@ -1,0 +1,145 @@
+{
+  "$defs": {
+    "SiteBattery": {
+      "additionalProperties": false,
+      "properties": {
+        "floor_pct": {
+          "default": 20.0,
+          "description": "a mission starts only if the battery stays above this",
+          "maximum": 90.0,
+          "minimum": 10.0,
+          "title": "Floor Pct",
+          "type": "number"
+        }
+      },
+      "title": "SiteBattery",
+      "type": "object"
+    },
+    "SiteMission": {
+      "additionalProperties": false,
+      "properties": {
+        "plan": {
+          "description": "a file, or a name of the working folder or of the samples",
+          "minLength": 1,
+          "title": "Plan",
+          "type": "string"
+        },
+        "priority": {
+          "default": 0,
+          "description": "higher first, when several are waiting",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Priority",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "plan"
+      ],
+      "title": "SiteMission",
+      "type": "object"
+    },
+    "SiteTrigger": {
+      "additionalProperties": false,
+      "properties": {
+        "every": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "pattern": "^\\s*(\\d+(?:\\.\\d+)?)\\s*(s|m|h)\\s*$",
+              "type": "string"
+            }
+          ],
+          "description": "how often the mission is due",
+          "title": "Every"
+        },
+        "mission": {
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "title": "Mission",
+          "type": "string"
+        },
+        "first": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "pattern": "^\\s*(\\d+(?:\\.\\d+)?)\\s*(s|m|h)\\s*$",
+              "type": "string"
+            }
+          ],
+          "default": 0.0,
+          "description": "when it is first due, from the start of the shift",
+          "title": "First"
+        }
+      },
+      "required": [
+        "every",
+        "mission"
+      ],
+      "title": "SiteTrigger",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "scene": {
+      "description": "a file, or a name of the working folder or of the samples",
+      "minLength": 1,
+      "title": "Scene",
+      "type": "string"
+    },
+    "robot": {
+      "default": "g1",
+      "description": "a robot profile: g1, go2",
+      "title": "Robot",
+      "type": "string"
+    },
+    "dock": {
+      "anyOf": [
+        {
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "a location of the scene; default: where the robot starts",
+      "title": "Dock"
+    },
+    "missions": {
+      "minProperties": 1,
+      "patternProperties": {
+        "^[A-Za-z0-9_-]{1,64}$": {
+          "$ref": "#/$defs/SiteMission"
+        }
+      },
+      "title": "Missions",
+      "type": "object"
+    },
+    "triggers": {
+      "items": {
+        "$ref": "#/$defs/SiteTrigger"
+      },
+      "minItems": 1,
+      "title": "Triggers",
+      "type": "array"
+    },
+    "battery": {
+      "$ref": "#/$defs/SiteBattery"
+    }
+  },
+  "required": [
+    "scene",
+    "missions",
+    "triggers"
+  ],
+  "title": "Spingi site",
+  "type": "object"
+}

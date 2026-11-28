@@ -86,7 +86,7 @@ def check_plan(plan: TaskPlan, scene: SceneFile) -> list[SceneWarning]:
             start, length = at, 0.0
             for name in names:
                 target = scene.locations[name].pose
-                hit = _first_obstacle_on(scene, at, target)
+                hit = first_obstacle_on(scene, at, target)
                 if hit is not None:
                     leg = f"the leg from {at_name} to {name} crosses {_obstacle(*hit)}"
                     text = f"step {i} (navigate): {leg}: add a waypoint with via"
@@ -111,6 +111,23 @@ def check_plan(plan: TaskPlan, scene: SceneFile) -> list[SceneWarning]:
             warnings.append(_nothing_in_view(scene, i, "detect", params["cls"], at_name, at))
     warnings.append(_plan_out_of_time(plan.deadline_s, walked_m, glide_s))
     return [w for w in warnings if w is not None]
+
+
+def walking_length(plan: TaskPlan, scene: SceneFile) -> float:
+    """The metres the robot walks through the plan's `navigate` steps, in straight legs from the scene's start: what
+    a shift plans its battery with (ADR-0032). A step that names a place known only at run time is not counted."""
+    at, total = scene.robot.pose, 0.0
+    for step in plan.steps:
+        if step.skill != "navigate":
+            continue
+        names = [*_names(step.params.get("via")), *_names(step.params.get("to"))]
+        if not names or any(n not in scene.locations for n in names):
+            continue
+        for name in names:
+            target = scene.locations[name].pose
+            total += _dist(at, target.x, target.y)
+            at = target
+    return total
 
 
 # --- the scene ---------------------------------------------------------------------------------------------------
@@ -158,7 +175,7 @@ def _routes(scene: SceneFile) -> list[SceneWarning]:
         names = [src, *waypoints, dst]
         for a, b in pairwise(names):
             start, end = scene.locations[a].pose, scene.locations[b].pose
-            hit = _first_obstacle_on(scene, start, end)
+            hit = first_obstacle_on(scene, start, end)
             if hit is not None:
                 text = f"route {key}: the leg from {a} to {b} crosses {_obstacle(*hit)}: add a waypoint"
                 out.append(_warn("leg_crosses_obstacle", text, start, end))
@@ -340,8 +357,11 @@ def _distance_to_box(p: Point, o: SceneObstacle) -> float:
     return math.hypot(max(x0 - p[0], 0.0, p[0] - x1), max(y0 - p[1], 0.0, p[1] - y1))
 
 
-def _first_obstacle_on(scene: SceneFile, a: ScenePose, b: ScenePose) -> tuple[int, SceneObstacle] | None:
-    """The first obstacle a robot walking straight from `a` to `b` would touch, if any.
+def first_obstacle_on(
+    scene: SceneFile, a: ScenePose | Pose2D, b: ScenePose | Pose2D
+) -> tuple[int, SceneObstacle] | None:
+    """The first obstacle a robot walking straight from `a` to `b` would touch, if any. Also the test of the legs a
+    shift may walk between places (`spingi.places`).
 
     A place that stands close to a box on purpose, a stop in front of a shelf, is not a crossing: the leg is checked
     against the box itself there, and against the box with the robot's clearance everywhere else.

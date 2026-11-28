@@ -1,6 +1,6 @@
 [project]
 name = "spingi"
-version = "0.3.0"
+version = "0.4.0"
 description = "Physical Agent Runtime: a reliable executor of simple physical tasks for legged robots, humanoids and quadrupeds, developed sim-first."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -84,9 +84,10 @@ packages = ["spingi"]
 "sim/markers" = "spingi/_assets/sim/markers"
 "sim/scenes" = "spingi/_assets/sim/scenes"
 "plans" = "spingi/_assets/plans"
+"sites" = "spingi/_assets/sites"
 
 [tool.hatch.build.targets.sdist]
-include = ["/spingi", "/sim", "/plans", "/README.md", "/LICENSE", "/NOTICE"]
+include = ["/spingi", "/sim", "/plans", "/sites", "/README.md", "/LICENSE", "/NOTICE"]
 exclude = ["_gen_*.xml", ".DS_Store"]
 
 [tool.pytest.ini_options]

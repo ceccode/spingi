@@ -44,6 +44,7 @@ from spingi.adapters.sim_mujoco.odometry import Odometry, OdometryErrors, as_pos
 from spingi.adapters.sim_mujoco.rendering import HeadCamera, Renderers, Videos
 from spingi.adapters.sim_mujoco.scene import OFFSCREEN_SIZE, CompiledScene, discard_scene, write_scene
 from spingi.adapters.sim_mujoco.terrain import fill_heights
+from spingi.core.clock import SteppedClock
 from spingi.core.ports import (
     Arm,
     CapabilityMissing,
@@ -80,8 +81,10 @@ class SimAdapter:
     STUCK_S = 4.0  # no progress for this long: the robot is stuck (a kerb it cannot climb, a slope too steep)
     MAX_ACCEL = (1.0, 1.0, 2.5)  # command ramp, per second: vx, vy (m/s^2) and wz (rad/s^2)
     TILT_FALL = 0.5  # the base's up axis below this (60 degrees off vertical): the robot is down
+    DOWN_S = 1.0  # the base under the policy's down height for this long: down without tipping over (ADR-0033)
     START_JITTER_M = 0.03
     START_JITTER_RAD = 0.05
+    WAIT_STEP_S = 0.25  # a wait passes in steps shorter than the watchdog's 0.5 s: the safety monitor beats at each
 
     def __init__(
         self,
@@ -99,7 +102,8 @@ class SimAdapter:
         record_every: int = 5,
         sample_every: int = 5,
         battery_pct: float = 100.0,
-        battery_drain_per_m: float = 0.5,
+        battery_drain_per_m: float | None = None,
+        charge_pct_per_s: float | None = None,
         watchdog_ms: int | None = None,
         grasp_range_m: float = 0.9,
         camera_size: tuple[int, int] = OFFSCREEN_SIZE,
@@ -133,7 +137,9 @@ class SimAdapter:
         self.record_every = record_every  # ticks between video frames: 5 at 20 ms = 10 frames per second
         self.sample_every = sample_every  # 5 ticks at 20 ms = 10 Hz
         self.battery_pct = battery_pct
-        self.battery_drain_per_m = battery_drain_per_m
+        battery = self.profile.battery  # the profile's figures unless given (tests)
+        self.battery_drain_per_m = battery.drain_pct_per_m if battery_drain_per_m is None else battery_drain_per_m
+        self.charge_pct_per_s = battery.charge_pct_per_s if charge_pct_per_s is None else charge_pct_per_s
         self.watchdog_ms = watchdog_ms
         self.grasp_range_m = grasp_range_m  # an object within this distance of the base can be grasped
         if camera_size[0] > OFFSCREEN_SIZE[0] or camera_size[1] > OFFSCREEN_SIZE[1]:
@@ -143,7 +149,8 @@ class SimAdapter:
             self._renderers, self.model, self.data, camera_size, camera_noise, seed, record_dir
         )
         self.sim_time_s = 0.0
-        self.clock = SimClock(self)  # robot time = simulated time; the watchdog counts it too
+        self.clock = SteppedClock(lambda: self.sim_time_s)  # robot time = simulated time; the watchdog counts it too
+        self._t0 = 0.0  # when the current recording began (the first, with the adapter): episode times count from it
         self._last_heartbeat = 0.0
         self._objects_dirty = False
 
@@ -156,6 +163,7 @@ class SimAdapter:
         self.mode: Literal["idle", "walking", "manipulating", "estop"] = "idle"
         self.estopped = False
         self.fell: str | None = None  # why and where the robot fell (physics only)
+        self._low_ticks = 0  # stepped ticks in a row with the base under the down height (physics only)
         self._command = np.zeros(3)  # velocity command applied (ramped) and wanted, body frame: vx, vy, wz
         self._wanted = np.zeros(3)
         self._ramp_step = np.array(self.MAX_ACCEL) * dt
@@ -395,7 +403,7 @@ class SimAdapter:
 
     # --- sensors -----------------------------------------------------------
     async def get_camera(self, name: str = "head") -> Frame:
-        return self._head_camera.take(name, self.sim_time_s, self.odometry.offset)
+        return self._head_camera.take(name, self.sim_time_s - self._t0, self.odometry.offset)
 
     def image(self, frame_id: str) -> np.ndarray | None:
         """The rendered image of a recent frame (RGB, height x width x 3), for a perceiver that reads pixels."""
@@ -431,6 +439,38 @@ class SimAdapter:
         self.speed_cap = min(self.speed_cap, max_speed)
         return self.speed_cap
 
+    # --- standing between plans (a shift, ADR-0032) ----------------------------
+    async def wait(self, seconds: float, charging: bool = False) -> None:
+        """Stands still for `seconds` of simulated time; on the dock the battery fills. The physics is not stepped:
+        a robot that stands still stays where it is, and eight hours pass in a few seconds. The time moves in steps
+        of `WAIT_STEP_S`, and the safety monitor beats between them."""
+        self._record("wait", seconds=seconds, charging=charging)
+        self._wanted = np.zeros(3)
+        end = self.sim_time_s + seconds
+        while self.sim_time_s < end - 1e-9:
+            step = min(self.WAIT_STEP_S, end - self.sim_time_s)
+            self.sim_time_s += step
+            if charging:
+                self.battery_pct = min(100.0, self.battery_pct + step * self.charge_pct_per_s)
+            self.clock.advance()
+            if self._viewer is not None:
+                self._viewer.sync()
+            await asyncio.sleep(step if self.realtime else 0)
+        self.sim_time_s = max(self.sim_time_s, end)  # the sum of the steps can fall a hair short of the end
+        self._sample()
+
+    def begin_recording(self, record_dir: Path | None, log: EventSink | None) -> None:
+        """The next episode: an empty trajectory with times from now, frames under `record_dir`, `sim.arrival` to
+        `log`. Videos are recorded for the first recording only."""
+        if self._videos.third_person is not None or self._videos.head is not None:
+            raise ValueError("videos are recorded for one run: a robot that serves a shift records none")
+        self.record_dir = record_dir
+        self._head_camera.record_dir = record_dir
+        self.log = log
+        self._t0 = self.sim_time_s
+        self.trajectory = []
+        self._sample(include_objects=True)
+
     # --- lifecycle ---------------------------------------------------------
     def close(self) -> None:
         """Closes viewer and renderers and finishes the videos. A second call does nothing."""
@@ -444,7 +484,7 @@ class SimAdapter:
         """What the run leaves for its episode; the videos are listed once `close` has finished them."""
         return Recording(
             trajectory=self.trajectory,
-            sim_time_s=self.sim_time_s,
+            sim_time_s=self.sim_time_s - self._t0,
             sample_rate_hz=round(1.0 / (self.dt * self.sample_every), 3),
             terrain=self.scene.viewer_terrain(),
             camera_video=self._videos.head_for_manifest(),
@@ -497,11 +537,19 @@ class SimAdapter:
         self._objects.follow_hand(self.pose)
 
     def _check_fall(self) -> None:
+        """A fall is a base tipped over or on the ground, at once, or a base held low for `DOWN_S` without either: a
+        robot down but not tipped over, which no stumble it walks out of lasts as long (ADR-0033). The time counts
+        stepped ticks only: a wait does not step the physics, and the robot stands as it stood."""
         cfg = self.walker.config
         up = float(self.data.xmat[self._root_body].reshape(3, 3)[2, 2])
         above = self.base_z - self.scene.ground_height(self.pose.x, self.pose.y)
+        self._low_ticks = self._low_ticks + 1 if above < cfg.down_height_m else 0
+        where = f"the robot fell at ({self.pose.x:.2f}, {self.pose.y:.2f})"
         if up < self.TILT_FALL or above < cfg.fall_height_m:
-            self.fell = f"the robot fell at ({self.pose.x:.2f}, {self.pose.y:.2f})"
+            self.fell = where
+        elif self._low_ticks >= round(self.DOWN_S / self.dt):
+            self.fell = f"{where}: its base stayed under {cfg.down_height_m:.2f} m for {self.DOWN_S:g} s"
+        if self.fell is not None:
             self.estopped = True
             self.mode = "estop"
             self._wanted = np.zeros(3)
@@ -549,7 +597,7 @@ class SimAdapter:
         }
         if self.walker is not None or self.scene.terrain is not None:  # the base leaves the flat floor
             robot.update(z=round(self.base_z, 4), roll=round(self.roll, 4), pitch=round(self.pitch, 4))
-        row = {"t": round(self.sim_time_s, 3), "robot": robot, "battery_pct": round(self.battery_pct, 2)}
+        row = {"t": round(self.sim_time_s - self._t0, 3), "robot": robot, "battery_pct": round(self.battery_pct, 2)}
         if max(abs(v) for v in self.odometry.offset) > 1e-4:  # the robot believes it is elsewhere
             row["estimate"] = {k: round(v, 4) for k, v in zip(("x", "y", "yaw"), planar(self.estimate), strict=True)}
         if include_objects:
@@ -607,27 +655,6 @@ def _check_modes(locomotion: str, odometry: str) -> None:
         raise ValueError(f"unknown odometry {odometry!r}: truth or drift")
     if odometry == "drift" and locomotion != "physics":
         raise ValueError("odometry drift needs physics locomotion: the kinematic base moves exactly")
-
-
-class SimClock:
-    """Simulated time: `sleep` returns once the simulation has advanced by `seconds`, costing nothing while idle."""
-
-    def __init__(self, adapter: SimAdapter) -> None:
-        self._adapter = adapter
-        self._advanced = asyncio.Event()
-
-    def now(self) -> float:
-        return self._adapter.sim_time_s
-
-    def advance(self) -> None:
-        """Called by the adapter at every tick."""
-        self._advanced.set()
-        self._advanced = asyncio.Event()
-
-    async def sleep(self, seconds: float) -> None:
-        target = self._adapter.sim_time_s + seconds
-        while self._adapter.sim_time_s < target - 1e-9:
-            await self._advanced.wait()
 
 
 def _wrap(a: float) -> float:

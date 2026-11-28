@@ -1,6 +1,7 @@
 """Physics locomotion (ADR-0015): the robots walk with learned controllers, on floors and outdoor ground, and the
 runtime sees what a real robot would give it: an approximate pose, a blocked path, a fall."""
 
+import asyncio
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +36,22 @@ async def test_the_robot_walks_to_a_pose_moving_its_legs(robot):
     knees = [r["joints"][next(n for n in r["joints"] if "knee" in n or "calf" in n)] for r in adapter.trajectory]
     assert np.std(knees) > 0.05  # the legs moved: it walked, it did not glide
     assert adapter.battery_pct < 100 and 3.0 < adapter.sim_time_s < 30.0
+
+
+@pytest.mark.parametrize("robot", ["g1", "go2"])
+async def test_after_an_hour_standing_on_its_dock_the_walking_robot_walks_on(robot, tmp_path):
+    """A wait does not step the physics (ADR-0032): the robot stands as it stood, and walks on from there."""
+    adapter = SimAdapter(LAB, robot=robot, locomotion="physics", battery_pct=60.0)
+    await adapter.walk_to(Pose2D(x=1.0, y=0.0, yaw=0.0), max_speed=0.5)
+    where, z = adapter.pose, adapter.base_z
+    await adapter.wait(3600.0, charging=True)
+    assert adapter.pose == where and adapter.base_z == z and adapter.battery_pct == 100.0
+    adapter.begin_recording(tmp_path, None)
+    target = Pose2D(x=2.0, y=1.0, yaw=0.0)
+    await adapter.walk_to(target, max_speed=0.5)
+    adapter.close()
+    assert adapter.fell is None and adapter.blocked_by is None and adapter.pose.distance_to(target) < 0.15
+    assert adapter.trajectory[0]["t"] == 0.0 and adapter.recording().sim_time_s < 30.0
 
 
 async def test_the_go2_turns_on_the_spot_with_its_manoeuvring_policy():
@@ -79,6 +96,41 @@ async def test_a_robot_pushed_over_falls_and_refuses_motion_until_picked_up():
     with pytest.raises(RobotFell):
         await adapter.walk_to(Pose2D(x=0.0, y=0.0, yaw=0.0), max_speed=0.5)
     adapter.close()
+
+
+async def test_a_go2_held_low_without_tipping_over_is_down_after_a_second():
+    """A stumble can leave the Go2 twisted on its legs, low but not tipped over (ADR-0033). Pressed down on its base,
+    it stays level at about 18 cm, under its policy's down height and above its fall height: measured 8 out of 8, the
+    fall is called after 1.44 s, with why."""
+    adapter = SimAdapter(LAB, robot="go2", locomotion="physics")
+    adapter.data.xfrc_applied[adapter._root_body, 2] = -100.0  # pressed down, held
+    start = adapter.sim_time_s
+    with pytest.raises(RobotFell, match=r"fell at \(.*\): its base stayed under 0\.22 m for 1 s"):
+        await adapter.walk_to(Pose2D(x=3.0, y=0.0, yaw=0.0), max_speed=0.5)
+    adapter.close()
+    assert adapter.estopped and adapter.mode == "estop"
+    assert adapter.sim_time_s - start > SimAdapter.DOWN_S
+    up = float(adapter.data.xmat[adapter._root_body].reshape(3, 3)[2, 2])
+    assert up > 0.95 and adapter.base_z > adapter.walker.config.fall_height_m  # neither tipped over nor on the ground
+
+
+async def test_a_go2_pressed_low_for_less_than_a_second_walks_on():
+    """A stumble the robot walks out of is not a fall: the base under the down height for 0.6 s (8 out of 8)."""
+    adapter = SimAdapter(LAB, robot="go2", locomotion="physics")
+    root = adapter._root_body
+    adapter.data.xfrc_applied[root, 2] = -100.0
+
+    async def let_go():
+        await adapter.clock.sleep(0.6)
+        adapter.data.xfrc_applied[root, 2] = 0.0
+
+    letting_go = asyncio.create_task(let_go())
+    target = Pose2D(x=3.0, y=0.0, yaw=0.0)
+    await adapter.walk_to(target, max_speed=0.5)
+    await letting_go
+    adapter.close()
+    assert min(r["robot"]["z"] for r in adapter.trajectory) < adapter.walker.config.down_height_m  # it was low
+    assert adapter.fell is None and adapter.blocked_by is None and adapter.pose.distance_to(target) < 0.15
 
 
 async def test_kinematic_mode_follows_the_height_of_the_ground():

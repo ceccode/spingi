@@ -120,7 +120,7 @@ These are decisions, written in [ADR-0030](../adr/0030-agents-use-spingi-through
 
 - A run takes from under a second to a minute or two; twenty walking runs of a long patrol take a few minutes. Raise the client's tool timeout as shown above.
 - One run at a time: a second call waits for the first.
-- One plan per run, from the scene's start pose, and nothing interrupts a run to start another. A patrol that repeats, or a robot that answers a camera's alarm or a spoken command, is a program around Spingi. The agent can write it: it starts runs with `spingi run --json` or `spingi.api` and reads their reports ([how](../runtime/README.md#from-a-program-of-your-own)).
+- One plan per run, from the scene's start pose, and nothing interrupts a run to start another. A patrol that repeats on a schedule is a shift: `spingi shift <site>` keeps one robot in its scene for hours, going back to its dock to charge (ADR-0032; no MCP tool yet). A robot that answers a camera's alarm or a spoken command is still a program around Spingi. The agent can write it: it starts runs with `spingi run --json` or `spingi.api` and reads their reports ([how](../runtime/README.md#from-a-program-of-your-own)).
 - Frames exist only where the machine can render them (an OpenGL context).
 - What the simulator cannot model, a scene cannot hold: rotated walls, pits, water, overhangs. See the `scene` guide.
 - A scene of a real home or workplace is personal data. It stays on your machine; keep it out of public repositories.

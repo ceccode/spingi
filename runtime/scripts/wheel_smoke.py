@@ -23,7 +23,9 @@ PACKAGED = (
     "assert assets.ASSETS_DIR.name == '_assets', assets.ASSETS_DIR; "
     "assert api.guide('workflow') and len(api.guides()) == 4; "
     "assert api.describe_scene('yard_outdoor').terrain; "
-    "print('guides and samples: ok')"
+    "assert api.check_site('yard_shift').valid; "
+    "assert api.run_shift('yard_shift', '20m', mode='fake').succeeded == 2; "
+    "print('guides, samples and a shift: ok')"
 )
 SERVER = "import spingi.mcp_server as m; m.build_server('.'); print('mcp server: ok')"
 

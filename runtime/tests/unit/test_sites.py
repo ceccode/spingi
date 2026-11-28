@@ -1,0 +1,85 @@
+"""The site file: one strict schema, like a scene's; every mistake named in one line (ADR-0032)."""
+
+import json
+
+import pytest
+
+from spingi.assets import bundled_sites, resolve_site
+from spingi.sites import SiteError, json_schema, load_site, parse_site, seconds, site_errors
+
+SITE = {
+    "scene": "yard_outdoor",
+    "robot": "go2",
+    "missions": {"patrol": {"plan": "yard_patrol", "priority": 1}},
+    "triggers": [{"every": "15m", "mission": "patrol"}],
+}
+
+
+def test_a_site_names_a_scene_a_robot_its_missions_and_when_they_are_due():
+    site = parse_site(SITE)
+    assert (site.scene, site.robot, site.dock, site.battery.floor_pct) == ("yard_outdoor", "go2", None, 20.0)
+    (trigger,) = site.triggers
+    assert (trigger.every, trigger.first, trigger.mission) == (900.0, 0.0, "patrol")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [("90s", 90.0), ("15m", 900.0), ("8h", 28800.0), ("1.5h", 5400.0), (600, 600.0)]
+)
+def test_a_duration_is_seconds_or_a_number_with_its_unit(value, expected):
+    assert seconds(value) == expected
+
+
+@pytest.mark.parametrize("value", ["15 minutes", "m15", "", True, None, "-5m"])
+def test_what_is_not_a_duration_is_refused(value):
+    with pytest.raises(ValueError, match="duration"):
+        seconds(value)
+
+
+@pytest.mark.parametrize(
+    ("change", "line"),
+    [
+        ({"triggers": [{"evry": "15m", "mission": "patrol"}]}, "triggers.0.evry: Extra inputs are not permitted"),
+        ({"triggers": [{"every": "15m", "mission": "guard"}]}, "triggers.0.mission: no mission 'guard' in missions"),
+        ({"triggers": [{"every": 0, "mission": "patrol"}]}, "triggers.0.every: Input should be greater than 0"),
+        ({"triggers": [{"every": "soon", "mission": "patrol"}]}, "triggers.0.every: 'soon' is not a duration"),
+        ({"robot": "spot"}, "robot: unknown robot 'spot' (known: g1, go2)"),
+        ({"missions": {}}, "missions: Dictionary should have at least 1 item"),
+        ({"missions": {"patrol": {"plan": "yard_patrol", "priority": 101}}}, "missions.patrol.priority: Input should"),
+        ({"missions": {"night patrol": {"plan": "yard_patrol"}}}, "missions.night patrol: String should match"),
+        ({"battery": {"floor_pct": 5}}, "battery.floor_pct: Input should be greater than or equal to 10"),
+        ({"dock": "the dock"}, "dock: String should match pattern"),
+        ({"schedule": []}, "schedule: Extra inputs are not permitted"),
+    ],
+)
+def test_every_mistake_is_named_in_one_line(change, line):
+    errors = site_errors({**SITE, **change})
+    assert any(e.startswith(line) or line in e for e in errors), errors
+
+
+def test_all_the_mistakes_at_once_and_a_file_that_is_not_a_site():
+    with pytest.raises(SiteError) as caught:
+        parse_site({**SITE, "robot": "spot", "dock": 3}, "my_site.yaml")
+    assert str(caught.value).startswith("invalid site (my_site.yaml): ") and len(caught.value.errors) == 2
+    assert site_errors(["scene"]) == ["a site is a mapping with scene, robot, dock, missions and triggers"]
+    assert site_errors(None) == ["a site is a mapping with scene, robot, dock, missions and triggers"]
+
+
+def test_a_yaml_mistake_is_a_site_error(tmp_path):
+    broken = tmp_path / "broken.yaml"
+    broken.write_text("scene: [yard\n")
+    with pytest.raises(SiteError, match="not valid YAML"):
+        load_site(broken)
+
+
+def test_the_sample_is_a_site_and_is_found_by_name():
+    assert set(bundled_sites()) == {"yard_shift"}
+    site = load_site(resolve_site("yard_shift"))
+    assert (site.scene, site.robot, site.dock) == ("yard_outdoor", "go2", "dock")
+
+
+def test_the_schema_is_published_and_takes_durations_as_text_or_seconds():
+    schema = json_schema()
+    assert schema["title"] == "Spingi site" and set(schema["required"]) == {"scene", "missions", "triggers"}
+    every = schema["$defs"]["SiteTrigger"]["properties"]["every"]
+    assert {"type": "number", "minimum": 0} in every["anyOf"] and any("pattern" in s for s in every["anyOf"])
+    json.dumps(schema)
