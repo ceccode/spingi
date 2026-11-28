@@ -13,6 +13,8 @@
   spingi plans [--show NAME]
   spingi check <scene.yaml> [--plan plan.yaml] [--robot R] [--strict]
   spingi map <scene.yaml> [--plan plan.yaml] [--out map.png]
+  spingi shift <site.yaml> [--for 8h] [--mode fake|kinematic|physics|realistic] [--check] [--json] ...
+  spingi sites [--show NAME]
   spingi mcp [--root DIR] [--runs-dir DIR]                             (needs the mcp extra)
   spingi --version
 
@@ -31,7 +33,7 @@ import sys
 from pathlib import Path
 
 from spingi import __version__, api
-from spingi.assets import DEFAULT_SCENE, PLANS_DIR, UnknownSample, resolve_plan, resolve_scene
+from spingi.assets import DEFAULT_SCENE, PLANS_DIR, UnknownSample, resolve_plan, resolve_scene, resolve_site
 from spingi.core.events import EventLog
 from spingi.core.human import ScriptedHuman
 from spingi.core.plan import PlanError, load_plan
@@ -65,6 +67,10 @@ def main(argv: list[str] | None = None) -> int:
         return _samples(api.scenes(), api.read_scene, args.show)
     if args.cmd == "plans":
         return _samples(api.plans(), api.read_plan, args.show)
+    if args.cmd == "sites":
+        return _samples(api.sites(), api.read_site, args.show)
+    if args.cmd == "shift":
+        return asyncio.run(_shift(args))
     if args.cmd == "check":
         return _check(args)
     if args.cmd == "map":
@@ -177,7 +183,23 @@ def _parser() -> argparse.ArgumentParser:
     mcp.add_argument("--root", type=Path, default=Path(), help="the working folder: scenes/, plans/ and runs/ in it")
     mcp.add_argument("--runs-dir", type=Path, default=None, help="where episodes go; default: <root>/runs")
 
-    for cmd, what in (("scenes", "scene"), ("plans", "plan")):
+    shift = sub.add_parser(
+        "shift", help="one robot serves a site's schedule for a while: missions, transits, charging (ADR-0032)"
+    )
+    shift.add_argument("site", type=_site_ref, help="a site file, or the name of a sample (spingi sites)")
+    shift.add_argument("--for", dest="duration", default="8h", help="how long missions may start: 90m, 8h, 3600")
+    shift.add_argument("--mode", choices=list(MODES), default="kinematic", help="how close to the real robot")
+    shift.add_argument("--seed", type=int, default=0)
+    shift.add_argument(
+        "--on-failure", choices=["abort", "skip", "retry"], default="abort", help="answer to operator requests"
+    )
+    shift.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    shift.add_argument("--zip", action="store_true", help="also zip each episode, for the viewer")
+    shift.add_argument("--check", action="store_true", help="only say whether the shift can run, and what it takes")
+    shift.add_argument("--json", action="store_true", help="print the report (or the check) as one JSON object")
+    shift.add_argument("--quiet", action="store_true", help="print only the summary")
+
+    for cmd, what in (("scenes", "scene"), ("plans", "plan"), ("sites", "site")):
         samples = sub.add_parser(cmd, help=f"list the sample {cmd} that come with Spingi")
         samples.add_argument("--show", metavar="NAME", help=f"print a sample {what}, to read it or to start from it")
     return parser
@@ -195,6 +217,10 @@ def _plan_ref(value: str) -> Path:
 
 def _scene_ref(value: str) -> Path:
     return _sample_or_file(resolve_scene, value)
+
+
+def _site_ref(value: str) -> Path:
+    return _sample_or_file(resolve_site, value)
 
 
 def _sample_or_file(resolve, value: str) -> Path:
@@ -423,6 +449,83 @@ def _check(args) -> int:
         return 1
     print(f"\nOK · {counted}")
     return 1 if args.strict and warnings else 0
+
+
+async def _shift(args) -> int:
+    """`spingi shift`: one line per mission and transit as they end, then the summary; or the check, or JSON."""
+    from spingi.shift import run_shift
+    from spingi.sites import SiteError, seconds
+
+    if args.check:
+        check = api.check_site(args.site)
+        if args.json:
+            print(check.model_dump_json(indent=2))
+        else:
+            _print_site_check(args.site, check)
+        return 0 if check.valid else 1
+    try:
+        duration = seconds(args.duration)
+    except ValueError as exc:
+        raise SystemExit(f"spingi shift: --for {exc}") from exc
+
+    def say(event) -> None:
+        if event.kind == "mission.end" and not args.quiet:
+            d = event.data
+            what = d["mission"] if d["episode"] == "mission" else f"to {d['mission']}"
+            print(f"[{_clock(d['sim_t'])}] {d['episode']:<7} {what:<16} {d['status'].upper():<8} "
+                  f"battery {d['battery_pct']:.0f} %  {d['run']}", flush=True)  # fmt: skip
+
+    try:
+        report = await run_shift(
+            args.site,
+            duration,
+            mode=args.mode,
+            seed=args.seed,
+            on_failure=args.on_failure,
+            runs_dir=args.runs_dir,
+            zip_episodes=args.zip,
+            on_event=None if args.json else say,
+            stop_button=True,
+        )
+    except SiteError as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "status": "invalid_site", "errors": exc.errors}, indent=2))
+        else:
+            print(f"INVALID_SITE · {'; '.join(exc.errors)}")
+        return 1
+    if args.json:
+        print(report.model_dump_json(indent=2))
+        return 0 if report.ok else 1
+    missions = report.started + report.not_started
+    print(
+        f"\n{report.status.upper()} · {report.succeeded}/{missions} missions succeeded"
+        f"{f' · {report.not_started} not started' if report.not_started else ''}"
+        f" · {report.transits} transits · late at most {report.late_max_s:.0f} s"
+        f" · battery at least {report.battery_min_pct:.0f} % (floor {report.floor_pct:g} %)"
+        f" · {report.walked_m:.0f} m walked · {_clock(report.ended_s)} simulated in {report.wall_time_s:.0f} s"
+        f"{f' · {report.reason}' if report.reason else ''}"
+    )
+    print(f"report: {Path(report.shift_dir) / 'shift.json'}")
+    return 0 if report.ok else 1
+
+
+def _print_site_check(site: Path, check) -> None:
+    if not check.valid:
+        for error in check.errors:
+            print(f"error: {error}")
+        print(f"\nINVALID_SITE · {len(check.errors)} error{'s' if len(check.errors) != 1 else ''}")
+        return
+    print(f"site {site}: robot {check.robot}, missions begin at '{check.start}', dock '{check.dock}'")
+    for name, m in check.missions.items():
+        need = f"about {m.need_pct:.0f} % of a charge"
+        print(f"  {name:<16} {m.plan_id:<24} {m.steps} steps  {m.walking_m:.1f} m  {need}")
+    print("\nOK · the shift can run")
+
+
+def _clock(seconds: float) -> str:
+    """Shift time as h:mm:ss."""
+    s = round(seconds)
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
 
 def _mcp(args) -> int:

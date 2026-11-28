@@ -179,6 +179,7 @@ class FakeAdapter:
             if self._stepped is not None:
                 self._stepped.advance()
                 await asyncio.sleep(0)
+        self.sim_time_s = max(self.sim_time_s, end)  # the sum of the steps can fall a hair short of the end
         self._sample()
 
     def begin_recording(self, record_dir: Path | None, log: EventSink | None) -> None:

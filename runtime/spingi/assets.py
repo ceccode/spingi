@@ -25,6 +25,7 @@ POLICIES_DIR = ASSETS_DIR / "sim" / "policies"
 MARKERS_DIR = ASSETS_DIR / "sim" / "markers"  # tag36h11_NN.png, ids 0..63
 SCENES_DIR = ASSETS_DIR / "sim" / "scenes"
 PLANS_DIR = ASSETS_DIR / "plans"
+SITES_DIR = ASSETS_DIR / "sites"  # what a shift serves (ADR-0032)
 
 DEFAULT_SCENE = "lab_small"
 
@@ -45,6 +46,16 @@ def bundled_scenes() -> dict[str, Path]:
 def bundled_plans() -> dict[str, Path]:
     """The sample plans, by name (`demo_inspection_round`). The planner's golden cases are not plans to run."""
     return _samples(PLANS_DIR)
+
+
+def bundled_sites() -> dict[str, Path]:
+    """The sample sites, by name (`yard_shift`)."""
+    return _samples(SITES_DIR)
+
+
+def resolve_site(ref: Path | str, root: Path | str | None = None, confined: bool = False) -> Path:
+    """The site file `ref` stands for: a path, a site of the working folder's `sites/`, or a sample."""
+    return _confined(_resolve(ref, root, "sites", "sites", bundled_sites(), "site"), root, ref, confined)
 
 
 def resolve_scene(ref: Path | str, root: Path | str | None = None, confined: bool = False) -> Path:

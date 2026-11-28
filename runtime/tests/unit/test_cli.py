@@ -174,6 +174,44 @@ def test_version_prints_the_packages_version_and_needs_no_command(capsys):
     assert capsys.readouterr().out == f"spingi {spingi.__version__}\n"
 
 
+def test_shift_check_says_whether_a_site_can_run(capsys):
+    assert main(["shift", "yard_shift", "--check"]) == 0
+    out = capsys.readouterr().out
+    assert "missions begin at 'dock', dock 'dock'" in out and "patrol " in out
+    assert out.endswith("OK · the shift can run\n")
+    assert main(["shift", "yard_shift", "--check", "--json"]) == 0
+    check = api.SiteCheck.model_validate_json(capsys.readouterr().out)
+    assert check.valid and check.missions["patrol"].plan_id == "yard_patrol"
+
+
+def test_shift_runs_a_site_and_prints_a_line_per_episode_then_the_summary(tmp_path, capsys):
+    """On the fake robot: an hour of the yard's schedule in a fraction of a second."""
+    assert main(["shift", "yard_shift", "--for", "1h", "--mode", "fake", "--runs-dir", str(tmp_path)]) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert [line.split()[1:4] for line in lines[:4]] == [["mission", "patrol", "SUCCESS"]] * 4
+    assert lines[0].startswith("[0:01:31]") and lines[1].startswith("[0:16:31]")
+    assert lines[-2].startswith("COMPLETED · 4/4 missions succeeded · 0 transits · late at most 0 s")
+    assert lines[-1].startswith("report: ") and Path(lines[-1].removeprefix("report: ")).is_file()
+
+
+def test_shift_json_is_the_report_and_an_invalid_site_is_refused_before_a_robot_moves(tmp_path, capsys):
+    assert main(["shift", "yard_shift", "--for", "20m", "--mode", "fake", "--runs-dir", str(tmp_path), "--json"]) == 0
+    report = api.ShiftReport.model_validate_json(capsys.readouterr().out)
+    assert (report.due, report.succeeded) == (2, 2)
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(
+        "scene: lab_small\nmissions: { go: { plan: yard_patrol } }\ntriggers: [{ every: 1m, mission: go }]\n"
+    )
+    runs = tmp_path / "runs"
+    assert main(["shift", str(bad), "--runs-dir", str(runs)]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("INVALID_SITE · missions.go: ") and "unknown location" in out and not runs.exists()
+    assert main(["shift", str(bad), "--json", "--runs-dir", str(runs)]) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "invalid_site"
+    with pytest.raises(SystemExit, match="--for 'soon' is not a duration"):
+        main(["shift", "yard_shift", "--for", "soon"])
+
+
 def test_scenes_and_plans_list_the_samples_and_print_one(capsys):
     assert main(["scenes"]) == 0
     listed = dict(line.split(maxsplit=1) for line in capsys.readouterr().out.splitlines())

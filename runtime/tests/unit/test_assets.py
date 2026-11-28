@@ -13,6 +13,7 @@ from spingi.assets import (
     PLANS_DIR,
     POLICIES_DIR,
     SCENES_DIR,
+    SITES_DIR,
     UnknownSample,
     bundled_plans,
     bundled_scenes,
@@ -36,7 +37,7 @@ def test_the_wheel_carries_every_asset_folder_where_the_package_looks_for_it():
     """`spingi/_assets` mirrors the checkout: a folder missing here is a robot that cannot be simulated once
     installed."""
     build = tomllib.loads((RUNTIME / "pyproject.toml").read_text())["tool"]["hatch"]["build"]["targets"]["wheel"]
-    for folder in (MODELS_DIR, POLICIES_DIR, MARKERS_DIR, SCENES_DIR, PLANS_DIR):
+    for folder in (MODELS_DIR, POLICIES_DIR, MARKERS_DIR, SCENES_DIR, PLANS_DIR, SITES_DIR):
         source = folder.relative_to(RUNTIME).as_posix()
         assert build["force-include"].get(source) == f"spingi/_assets/{source}", source
 

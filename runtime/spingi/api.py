@@ -49,6 +49,11 @@ from spingi.scene_check import check_scene as _scene_warnings
 from spingi.scenes import SceneError, SceneFile, describe_world, load_scene, parse_scene, read_scene_yaml
 from spingi.scenes import json_schema as scene_schema
 from spingi.session import MODES, Mode, SessionConfig, SessionResult, new_run_id, run_session
+from spingi.shift import ShiftReport, SiteCheck
+from spingi.shift import check_site as _check_site
+from spingi.shift import run_shift as _run_shift
+from spingi.sites import SiteError, seconds
+from spingi.sites import json_schema as site_schema
 from spingi.skills import default_registry
 from spingi.skills import summary as _skill_summary
 
@@ -71,15 +76,20 @@ __all__ = [
     "SceneError",
     "SceneMap",
     "SceneWarning",
+    "ShiftReport",
+    "SiteCheck",
+    "SiteError",
     "SkillSummary",
     "StepSummary",
     "TaskPlan",
     "UnknownSample",
     "abench",
     "arun",
+    "arun_shift",
     "bench",
     "check_plan",
     "check_scene",
+    "check_site",
     "describe_scene",
     "episode_summary",
     "episodes",
@@ -89,17 +99,22 @@ __all__ = [
     "guides",
     "locate_plan",
     "locate_scene",
+    "locate_site",
     "parse_plan",
     "plan_schema",
     "plans",
     "read_plan",
     "read_scene",
+    "read_site",
     "robots",
     "run",
+    "run_shift",
     "save_scene",
     "scene_map",
     "scene_schema",
     "scenes",
+    "site_schema",
+    "sites",
     "skills",
 ]
 
@@ -172,6 +187,11 @@ def plans(root: Path | str | None = None) -> list[Sample]:
     return _listed(assets.bundled_plans(), root, "plans")
 
 
+def sites(root: Path | str | None = None) -> list[Sample]:
+    """The sample sites and the sites of the working folder's `sites/`: what a shift serves (ADR-0032)."""
+    return _listed(assets.bundled_sites(), root, "sites")
+
+
 def locate_scene(scene: Path | str, root: Path | str | None = None, confined: bool = False) -> Path:
     """The file a scene reference stands for. `confined` refuses, with `OutsideWorkspace`, a file that is neither
     inside the working folder nor a sample: for a caller that passes on references it did not write."""
@@ -180,6 +200,10 @@ def locate_scene(scene: Path | str, root: Path | str | None = None, confined: bo
 
 def locate_plan(plan: Path | str, root: Path | str | None = None, confined: bool = False) -> Path:
     return assets.resolve_plan(plan, root, confined)
+
+
+def locate_site(site: Path | str, root: Path | str | None = None, confined: bool = False) -> Path:
+    return assets.resolve_site(site, root, confined)
 
 
 def guides() -> list[str]:
@@ -200,6 +224,10 @@ def read_scene(scene: Path | str, root: Path | str | None = None) -> str:
 
 def read_plan(plan: Path | str, root: Path | str | None = None) -> str:
     return assets.resolve_plan(plan, root).read_text(encoding="utf-8")
+
+
+def read_site(site: Path | str, root: Path | str | None = None) -> str:
+    return assets.resolve_site(site, root).read_text(encoding="utf-8")
 
 
 # --- scenes ------------------------------------------------------------------------------------------------------
@@ -444,6 +472,48 @@ async def abench(
 
 def bench(plan: PlanSource, scene: Path | str = DEFAULT_SCENE, **options: Any) -> BenchReport:
     return asyncio.run(abench(plan, scene, **options))
+
+
+# --- shifts (ADR-0032) -------------------------------------------------------------------------------------------
+def check_site(site: Path | str, root: Path | str | None = None) -> SiteCheck:
+    """Whether a shift can run on a site: every plan valid for the scene and the robot, missions beginning at the
+    robot's start, the dock reachable, every mission within a charge above the floor. `errors` says why not."""
+    return _check_site(site, root)
+
+
+async def arun_shift(
+    site: Path | str,
+    duration: float | str = "8h",
+    *,
+    mode: Mode = "kinematic",
+    seed: int = 0,
+    on_failure: OnFailure = "abort",
+    zip_episodes: bool = False,
+    runs_dir: Path | str | None = None,
+    root: Path | str | None = None,
+    on_event: Callable[[Event], None] | None = None,
+) -> ShiftReport:
+    """One robot serves the site's schedule for `duration` of robot time (seconds, or `90m`, `8h`): every mission a
+    validated plan with its own episode, the robot back on its dock to charge in between. A site that cannot run
+    raises `SiteError` before a robot is opened. The report and the episodes go to `runs/<shift id>/`. `on_event` is
+    called with each event of the shift (a mission due, started, ended; a charge). Cancelling the task stops the robot
+    and still writes the report."""
+    return await _run_shift(
+        site,
+        seconds(duration),
+        mode=mode,
+        seed=seed,
+        on_failure=on_failure,
+        runs_dir=_runs_dir(runs_dir, root),
+        root=root,
+        zip_episodes=zip_episodes,
+        on_event=on_event,
+    )
+
+
+def run_shift(site: Path | str, duration: float | str = "8h", **options: Any) -> ShiftReport:
+    """`arun_shift` for programs without an event loop."""
+    return asyncio.run(arun_shift(site, duration, **options))
 
 
 # --- what happened -----------------------------------------------------------------------------------------------

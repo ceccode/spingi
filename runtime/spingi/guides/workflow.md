@@ -30,7 +30,9 @@ A step can fail in a way that asks for an operator. Here nobody is at the consol
 
 ## When the person wants more than one run
 
-A patrol that repeats, a robot that answers an alarm or a command: Spingi runs one plan from start to end, so the program that decides which plan to run next, and when, is yours to write. Do not read the lines Spingi prints for a person. Use `spingi run <plan> --scene <scene> --json`, which prints the run's report as one JSON object (status, steps with their `anomalies`, the episode and its `.zip`), or `from spingi import api` and `api.run(...)` in a Python environment that has the package (`uv run --with "spingi[sim]" python service.py`). Each run starts from the scene's start pose: say so to the person.
+A patrol that repeats on a schedule is a **shift**: write a site file (the scene, the robot, its dock, each mission's plan and how often it is due, `every: 15m`) and run `spingi shift <site> --for 8h`. One robot stays in the scene, goes back to its dock to charge between missions, and every mission leaves its own episode; `spingi shift <site> --check` says first whether it can run. Missions begin at the location the robot starts at, so the scene needs one there.
+
+A robot that answers an alarm or a spoken command is not a shift yet: the program that decides which plan to run next, and when, is yours to write. Do not read the lines Spingi prints for a person. Use `spingi run <plan> --scene <scene> --json`, which prints the run's report as one JSON object (status, steps with their `anomalies`, the episode and its `.zip`), or `from spingi import api` and `api.run(...)` in a Python environment that has the package (`uv run --with "spingi[sim]" python service.py`). Each run starts from the scene's start pose: say so to the person.
 
 ## What the results are
 

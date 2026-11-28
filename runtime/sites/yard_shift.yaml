@@ -1,0 +1,10 @@
+# Yard shift: the Go2 patrols the yard every 15 minutes and charges on its dock in between. For
+# `spingi shift yard_shift --for 8h`: 32 rounds of sim/scenes/yard_outdoor.yaml with plans/yard_patrol.yaml.
+scene: yard_outdoor
+robot: go2
+dock: dock
+missions:
+  patrol: { plan: yard_patrol, priority: 1 }
+triggers:
+  - { every: 15m, mission: patrol }
+battery: { floor_pct: 20 }
