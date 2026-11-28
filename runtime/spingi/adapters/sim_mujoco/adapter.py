@@ -81,6 +81,7 @@ class SimAdapter:
     STUCK_S = 4.0  # no progress for this long: the robot is stuck (a kerb it cannot climb, a slope too steep)
     MAX_ACCEL = (1.0, 1.0, 2.5)  # command ramp, per second: vx, vy (m/s^2) and wz (rad/s^2)
     TILT_FALL = 0.5  # the base's up axis below this (60 degrees off vertical): the robot is down
+    DOWN_S = 1.0  # the base under the policy's down height for this long: down without tipping over (ADR-0033)
     START_JITTER_M = 0.03
     START_JITTER_RAD = 0.05
     WAIT_STEP_S = 0.25  # a wait passes in steps shorter than the watchdog's 0.5 s: the safety monitor beats at each
@@ -162,6 +163,7 @@ class SimAdapter:
         self.mode: Literal["idle", "walking", "manipulating", "estop"] = "idle"
         self.estopped = False
         self.fell: str | None = None  # why and where the robot fell (physics only)
+        self._low_ticks = 0  # stepped ticks in a row with the base under the down height (physics only)
         self._command = np.zeros(3)  # velocity command applied (ramped) and wanted, body frame: vx, vy, wz
         self._wanted = np.zeros(3)
         self._ramp_step = np.array(self.MAX_ACCEL) * dt
@@ -535,11 +537,19 @@ class SimAdapter:
         self._objects.follow_hand(self.pose)
 
     def _check_fall(self) -> None:
+        """A fall is a base tipped over or on the ground, at once, or a base held low for `DOWN_S` without either: a
+        robot down but not tipped over, which no stumble it walks out of lasts as long (ADR-0033). The time counts
+        stepped ticks only: a wait does not step the physics, and the robot stands as it stood."""
         cfg = self.walker.config
         up = float(self.data.xmat[self._root_body].reshape(3, 3)[2, 2])
         above = self.base_z - self.scene.ground_height(self.pose.x, self.pose.y)
+        self._low_ticks = self._low_ticks + 1 if above < cfg.down_height_m else 0
+        where = f"the robot fell at ({self.pose.x:.2f}, {self.pose.y:.2f})"
         if up < self.TILT_FALL or above < cfg.fall_height_m:
-            self.fell = f"the robot fell at ({self.pose.x:.2f}, {self.pose.y:.2f})"
+            self.fell = where
+        elif self._low_ticks >= round(self.DOWN_S / self.dt):
+            self.fell = f"{where}: its base stayed under {cfg.down_height_m:.2f} m for {self.DOWN_S:g} s"
+        if self.fell is not None:
             self.estopped = True
             self.mode = "estop"
             self._wanted = np.zeros(3)

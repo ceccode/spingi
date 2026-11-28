@@ -16,6 +16,7 @@ A robot can stay on duty: one robot serves a schedule of missions for hours, and
 
 ### Changed
 
+- A walking robot whose base stays under its walking policy's down height for a second has fallen, even if it has not tipped over (ADR-0033): 22 cm for the Go2, 55 cm for the G1. The run ends as `estop` with `robot.fell`, its reason says so, and a shift ends as `ESTOP` instead of `STRANDED`.
 - The adapter port has two more methods, `wait(seconds, charging)` and `begin_recording(record_dir, log)`: an adapter written outside Spingi needs them to serve a shift. `run_session` is now `open_robot`, `run_plan` and `write_run`, composed as before: a run is the same run.
 
 ## 0.3.0 (2026-11-25)

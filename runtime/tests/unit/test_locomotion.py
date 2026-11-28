@@ -133,3 +133,4 @@ def test_policy_json_files_are_complete():
         n = len(raw["joint_names"])
         assert len(raw["default_q"]) == len(raw["action_scale"]) == len(raw["kp"]) == len(raw["kd"]) == n
         assert set(raw["command_limits"]) == {"vx", "vy", "wz"}
+        assert raw["fall_height_m"] < raw["down_height_m"] < raw["stand_height_m"]  # down: low, not yet fallen

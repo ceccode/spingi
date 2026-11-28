@@ -52,6 +52,7 @@ class PolicyConfig:
     joint_damping: float | None = None  # replaces the model's passive joint damping when set
     stand_height_m: float = 0.8  # base height above the ground when it is reset standing
     fall_height_m: float = 0.4  # base lower than this above the ground: the robot is down
+    down_height_m: float = 0.55  # base lower than this for a while: down without tipping over (ADR-0033)
     control_dt: float = 0.02
     physics_dt: float = 0.005
 

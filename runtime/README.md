@@ -337,7 +337,7 @@ COMPLETED · 32/32 missions succeeded · 0 transits · late at most 0 s · batte
 report: runs/s-20261128-.../shift.json
 ```
 
-That is the gliding base. Walking (`--mode physics`, seed 0, 220 s), the same shift ends at 6:48 as `STRANDED`: 26 of 28 patrols succeed; the Go2 gets stuck once on the kerb, goes back to its dock and carries on, then stumbles turning on its dock, ends up twisted without falling over, and cannot walk back onto it. Thirty-two walking rounds in a row show what a benchmark of ten does not.
+That is the gliding base. Walking (`--mode physics`, seed 0, 220 s), the same shift ends at 6:47 as `ESTOP`: 26 of 28 patrols succeed; the Go2 gets stuck once on the kerb, goes back to its dock and carries on, then a foot catches in the ground as it turns on its dock and it goes down, twisted on its legs. It has not tipped over, but its base stays low, and after a second that is a fall (ADR-0033). Thirty-two walking rounds in a row show what a benchmark of ten does not.
 
 How a shift works:
 
