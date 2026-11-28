@@ -6,7 +6,7 @@ import pytest
 
 from spingi.assets import bundled_plans, bundled_scenes
 from spingi.core.plan import TaskPlan, load_plan
-from spingi.scene_check import CLEARANCE_M, check_plan, check_scene, segment_hits_box
+from spingi.scene_check import CLEARANCE_M, check_plan, check_scene, segment_hits_box, walking_length
 from spingi.scenes import SceneFile, load_scene, parse_scene
 
 
@@ -273,6 +273,18 @@ def test_a_plan_whose_budget_only_a_gliding_base_keeps():
     )
     assert check_plan(there_and_back.model_copy(update={"deadline_s": 32}), scene()) == []
     assert check_plan(there_and_back.model_copy(update={"deadline_s": None}), scene()) == []
+
+
+def test_the_walking_length_of_a_plan_follows_its_legs_from_the_start():
+    """What a shift plans its battery with (ADR-0032)."""
+    around = plan(
+        {"skill": "navigate", "params": {"to": "shelf", "via": ["bend"]}},
+        {"skill": "say", "params": {"text": "here"}},
+        {"skill": "navigate", "params": {"to": "dock"}},
+        {"skill": "navigate", "params": {"to": "$detect.objects[0].id"}},  # known at run time: not counted
+    )
+    assert walking_length(around, scene(locations=FAR)) == pytest.approx(5 + 5 + 8)
+    assert walking_length(plan({"skill": "say", "params": {"text": "hi"}}), scene()) == 0.0
 
 
 def test_an_object_without_a_tag_is_invisible_to_a_camera_that_reads_tags():
