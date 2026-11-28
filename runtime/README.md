@@ -326,16 +326,18 @@ uv run spingi shift yard_shift --check
 ```
 
 ```bash
-uv run spingi shift yard_shift --for 8h --mode physics --zip
+uv run spingi shift yard_shift --for 8h --zip
 ```
 
 ```
-[0:02:46] mission patrol           SUCCESS  battery 65 %  r-20261128-...
-[0:17:44] mission patrol           SUCCESS  battery 65 %  r-20261128-...
+[0:01:39] mission patrol           SUCCESS  battery 66 %  r-20261128-...
+[0:16:39] mission patrol           SUCCESS  battery 66 %  r-20261128-...
 ...
-COMPLETED · 32/32 missions succeeded · 0 transits · late at most 0 s · battery at least 65 % (floor 20 %) · ...
+COMPLETED · 32/32 missions succeeded · 0 transits · late at most 0 s · battery at least 66 % (floor 20 %) · 2159 m walked · 7:46:39 simulated in 169 s
 report: runs/s-20261128-.../shift.json
 ```
+
+That is the gliding base. Walking (`--mode physics`, seed 0, 220 s), the same shift ends at 6:48 as `STRANDED`: 26 of 28 patrols succeed; the Go2 gets stuck once on the kerb, goes back to its dock and carries on, then stumbles turning on its dock, ends up twisted without falling over, and cannot walk back onto it. Thirty-two walking rounds in a row show what a benchmark of ten does not.
 
 How a shift works:
 
