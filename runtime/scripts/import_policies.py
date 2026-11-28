@@ -61,6 +61,7 @@ def g1(onnx_path: Path) -> None:
         "phase_period_s": 0.6,
         "stand_height_m": 0.8,
         "fall_height_m": 0.45,
+        "down_height_m": 0.55,
     }
     write("g1_mjlab_velocity", arrays, config, onnx_path)
 
@@ -78,6 +79,7 @@ GO2_COMMON = {
     "joint_damping": 0.1,
     "stand_height_m": 0.33,
     "fall_height_m": 0.12,
+    "down_height_m": 0.22,
 }
 
 

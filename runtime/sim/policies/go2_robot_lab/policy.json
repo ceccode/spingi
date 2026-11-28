@@ -22,6 +22,7 @@
   "joint_damping": 0.1,
   "stand_height_m": 0.33,
   "fall_height_m": 0.12,
+  "down_height_m": 0.22,
   "name": "go2_robot_lab",
   "source": "rl_sar policy/go2/robot_lab/policy.pt",
   "joint_names": [
