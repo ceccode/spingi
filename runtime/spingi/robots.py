@@ -36,6 +36,19 @@ class SimModel(BaseModel):
         return MODELS_DIR / self.dir
 
 
+class Battery(BaseModel):
+    """How fast the battery empties as the robot walks and fills on a dock. The simulators use these numbers and a
+    shift plans its charging with them (ADR-0032).
+
+    Placeholders, the same for every robot, to be measured on the first robot (M4.1): a real Go2 walks for kilometres
+    on a charge, these 180 m. They are small so that a simulated shift has to go back to its dock."""
+
+    model_config = ConfigDict(frozen=True)
+
+    drain_pct_per_m: float = 0.5  # percent of a charge per metre walked
+    charge_pct_per_s: float = 0.05  # percent per second on the dock: from 10 % to full in 30 minutes
+
+
 class RobotProfile(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -45,6 +58,7 @@ class RobotProfile(BaseModel):
     kind: RobotKind
     capabilities: frozenset[Capability]
     sim: SimModel
+    battery: Battery = Battery()
 
     def has(self, capability: Capability) -> bool:
         return capability in self.capabilities

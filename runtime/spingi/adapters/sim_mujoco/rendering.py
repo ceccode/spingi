@@ -63,7 +63,7 @@ class HeadCamera:
         self._rng = np.random.default_rng([seed, 2])  # its own stream: frames taken do not change the drift
         # The robot's belief about its camera's focal length is slightly off when the camera is noisy.
         self._focal_scale = 1.0 + (self._rng.normal(0.0, self.noise.focal_error) if noisy else 0.0)
-        self._record_dir = record_dir
+        self.record_dir = record_dir  # the episode's folder; it changes with each episode of a shift
         self._images: dict[str, np.ndarray] = {}
         self._taken = 0
 
@@ -88,11 +88,11 @@ class HeadCamera:
             self._images[frame.id] = img
             while len(self._images) > self.IMAGE_CACHE:
                 del self._images[next(iter(self._images))]
-            if self._record_dir is not None:
+            if self.record_dir is not None:
                 # Relative to the episode folder, no local paths in episodes. A noisy camera writes the JPEG it sent,
                 # as the robot streams it; a clean render stays a lossless PNG.
                 frame.data_ref = f"frames/{frame.id}.{'jpg' if jpeg is not None else 'png'}"
-                out = self._record_dir / frame.data_ref
+                out = self.record_dir / frame.data_ref
                 out.parent.mkdir(parents=True, exist_ok=True)
                 if jpeg is not None:
                     out.write_bytes(jpeg)

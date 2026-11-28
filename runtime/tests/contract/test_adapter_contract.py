@@ -98,6 +98,30 @@ def test_clock_is_monotonic(adapter):
     assert adapter.clock.now() >= a
 
 
+async def test_waiting_passes_robot_time_and_charges_only_on_the_dock(adapter):
+    """A robot that serves a shift waits between plans (ADR-0032). The fake's own clock is the wall clock, so here
+    the time is read from its recording, which counts the time "as if"."""
+    await adapter.walk_to(Pose2D(x=1.0, y=0.0, yaw=0.0), max_speed=0.5)
+    low = await adapter.get_battery()
+    before = adapter.recording().sim_time_s
+    await adapter.wait(0.6)
+    assert adapter.recording().sim_time_s == pytest.approx(before + 0.6, abs=1e-6)
+    assert await adapter.get_battery() == low  # standing still away from the dock
+    await adapter.wait(2.0, charging=True)
+    assert await adapter.get_battery() == pytest.approx(min(100.0, low + 2.0 * adapter.charge_pct_per_s))
+
+
+async def test_a_new_recording_starts_from_now(adapter, tmp_path):
+    await adapter.walk_to(Pose2D(x=1.0, y=0.0, yaw=0.0), max_speed=0.5)
+    await adapter.wait(5.0)
+    adapter.begin_recording(tmp_path, None)
+    assert adapter.recording().trajectory[0]["t"] == 0.0 and adapter.recording().sim_time_s == 0.0
+    await adapter.walk_to(Pose2D(x=1.5, y=0.0, yaw=0.0), max_speed=0.5)
+    rec = adapter.recording()
+    assert abs(rec.trajectory[0]["robot"]["x"] - 1.0) <= 0.15  # it begins where the robot stands
+    assert 0.5 < rec.sim_time_s < 5.0 and rec.trajectory[-1]["t"] == pytest.approx(rec.sim_time_s, abs=0.05)
+
+
 async def test_the_recording_follows_the_robot_and_survives_closing_twice(adapter):
     await adapter.walk_to(Pose2D(x=0.5, y=0.0, yaw=0.0), max_speed=0.5)
     adapter.close()

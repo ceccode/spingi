@@ -37,6 +37,22 @@ async def test_the_robot_walks_to_a_pose_moving_its_legs(robot):
     assert adapter.battery_pct < 100 and 3.0 < adapter.sim_time_s < 30.0
 
 
+@pytest.mark.parametrize("robot", ["g1", "go2"])
+async def test_after_an_hour_standing_on_its_dock_the_walking_robot_walks_on(robot, tmp_path):
+    """A wait does not step the physics (ADR-0032): the robot stands as it stood, and walks on from there."""
+    adapter = SimAdapter(LAB, robot=robot, locomotion="physics", battery_pct=60.0)
+    await adapter.walk_to(Pose2D(x=1.0, y=0.0, yaw=0.0), max_speed=0.5)
+    where, z = adapter.pose, adapter.base_z
+    await adapter.wait(3600.0, charging=True)
+    assert adapter.pose == where and adapter.base_z == z and adapter.battery_pct == 100.0
+    adapter.begin_recording(tmp_path, None)
+    target = Pose2D(x=2.0, y=1.0, yaw=0.0)
+    await adapter.walk_to(target, max_speed=0.5)
+    adapter.close()
+    assert adapter.fell is None and adapter.blocked_by is None and adapter.pose.distance_to(target) < 0.15
+    assert adapter.trajectory[0]["t"] == 0.0 and adapter.recording().sim_time_s < 30.0
+
+
 async def test_the_go2_turns_on_the_spot_with_its_manoeuvring_policy():
     adapter = SimAdapter(LAB, robot="go2", locomotion="physics")
     await adapter.walk_to(Pose2D(x=0.0, y=0.0, yaw=3.0), max_speed=0.5)

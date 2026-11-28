@@ -90,6 +90,30 @@ async def test_a_noisy_camera_sends_jpeg_frames_unlike_the_clean_render(tmp_path
     assert b.camera_model.fx != a.camera_model.fx  # the robot's calibration is slightly off
 
 
+async def test_each_recording_writes_its_frames_and_events_in_its_own_episode(tmp_path):
+    """A robot that serves a shift (ADR-0032): frames go to the folder of the episode being recorded, with times
+    counted from its start, and the adapter's own events to its log."""
+    adapter = SimAdapter(LAB, robot="go2")
+    first = await adapter.get_camera("head")
+    rendering(adapter, first)
+    assert first.data_ref is None  # built without a folder: nothing written
+    await adapter.wait(100.0)
+    log = EventLog("r-two")
+    adapter.begin_recording(tmp_path / "two", log)
+    await adapter.walk_to(Pose2D(x=0.5, y=0.0, yaw=0.0), max_speed=0.5)
+    second = await adapter.get_camera("head")
+    adapter.close()
+    assert (tmp_path / "two" / second.data_ref).is_file() and second.ts < 5.0
+    assert [e.kind for e in log.events] == ["sim.arrival"]
+
+
+async def test_videos_belong_to_one_run_and_a_robot_that_records_them_serves_no_shift(tmp_path):
+    adapter = SimAdapter(LAB, robot="go2", record_dir=tmp_path, record_camera=True)
+    with pytest.raises(ValueError, match="videos are recorded for one run"):
+        adapter.begin_recording(tmp_path / "next", None)
+    adapter.close()
+
+
 @pytest.mark.parametrize("robot", ["g1", "go2"])
 async def test_a_landmark_is_read_from_the_noisy_frame_with_the_direction_it_faces(robot):
     lm = next(lm for lm in load_world(LAB).landmarks if lm.marker_id == 10)  # on the column, seen from the dock

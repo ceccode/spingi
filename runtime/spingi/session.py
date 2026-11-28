@@ -1,6 +1,9 @@
 """One run of a plan in a scene: wires adapter, perceiver, safety monitor, executor and episode writer.
 
-Shared by `spingi run` and `spingi bench` so that a benchmark run is exactly a normal run.
+Shared by `spingi run` and `spingi bench` so that a benchmark run is exactly a normal run. A run is three parts:
+opening the robot (`open_robot`), running a plan on it (`run_plan`) and writing the episode (`write_run`). A shift
+(ADR-0032) opens the robot once and repeats the other two for each plan, so that a mission is exactly a run on a robot
+that already stands somewhere.
 """
 
 from __future__ import annotations
@@ -136,6 +139,15 @@ def new_run_id() -> str:
     return f"r-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
 
 
+@dataclass
+class OpenRobot:
+    """A robot ready to run plans: the adapter, what reads its camera, its profile. Closed by whoever opened it."""
+
+    adapter: RobotAdapter
+    perceiver: Perceiver
+    profile: RobotProfile
+
+
 async def run_session(
     cfg: SessionConfig, human: HumanGateway, log: EventLog | None = None, stop_button: bool = True
 ) -> SessionResult:
@@ -146,33 +158,73 @@ async def run_session(
     log = log or EventLog(run_id=run_id, path=run_dir / "events.jsonl" if cfg.write_episode else None)
     plan: TaskPlan = load_plan(cfg.plan)
     state = load_world(cfg.scene)
-    profile = get_profile(cfg.robot)
-    robot, perceiver = _robot_and_perceiver(cfg, profile, state, run_dir, log)
+    robot = open_robot(cfg, state, record_dir=run_dir if cfg.write_episode else None, log=log)
+    try:
+        status, steps_completed, _ = await run_plan(robot, cfg, plan, state, human, log, stop_button=stop_button)
+    finally:
+        with contextlib.suppress(Exception):
+            robot.adapter.close()
+    return write_run(robot, cfg, plan, run_dir, log, status, steps_completed)
 
+
+def open_robot(
+    cfg: SessionConfig,
+    state: WorldState,
+    record_dir: Path | None,
+    log: EventLog | None,
+    simulated_time: bool = False,
+) -> OpenRobot:
+    """The robot the session stands for, at the scene's start, and what reads its camera. Its first recording writes
+    frames under `record_dir` and its own events to `log`. `simulated_time` gives the fake adapter a clock that
+    walking and waiting move, as the simulator's is (a shift needs hours to pass at once)."""
+    profile = get_profile(cfg.robot)
+    adapter, perceiver = _robot_and_perceiver(cfg, profile, state, record_dir, log, simulated_time)
+    return OpenRobot(adapter=adapter, perceiver=perceiver, profile=profile)
+
+
+async def run_plan(
+    robot: OpenRobot,
+    cfg: SessionConfig,
+    plan: TaskPlan,
+    state: WorldState,
+    human: HumanGateway,
+    log: EventLog,
+    stop_button: bool = True,
+) -> tuple[str, int, WorldState]:
+    """Runs one plan on an open robot and leaves it open: the safety monitor is armed before the first motion
+    command, and the robot is stopped if the run did not succeed. Returns the status, the steps completed and the
+    world as the run left it (as it began, if the run did not end by itself)."""
+    adapter = robot.adapter
     executor = Executor(
         registry=default_registry(),
-        robot=robot,
-        perceiver=perceiver,
+        robot=adapter,
+        perceiver=robot.perceiver,
         human=human,
         log=log,
-        clock=robot.clock.now,
-        deadline_clock=robot.clock,
+        clock=adapter.clock.now,
+        deadline_clock=adapter.clock,
     )
-    monitor = SafetyMonitor(robot, log, load_safety_limits(cfg.scene), period_s=MONITOR_PERIOD_S)
+    monitor = SafetyMonitor(adapter, log, load_safety_limits(cfg.scene), period_s=MONITOR_PERIOD_S)
     await monitor.start()  # armed (speed cap, heartbeat) before the first motion command can be issued
     run_task = asyncio.create_task(executor.run(plan, state))
-    button = StopButton(robot, run_task, log)
+    button = StopButton(adapter, run_task, log)
     if stop_button:
         button.install()
 
-    status, steps_completed = "aborted", 0
+    status, steps_completed, final = "aborted", 0, state
     try:
-        status, steps_completed = await _outcome(run_task, log)
+        status, steps_completed, final = await _outcome(run_task, log, state)
     finally:
-        await _shut_down(robot, monitor, button, success=status == "success")
+        await _stand_down(adapter, monitor, button, success=status == "success")
+    return status, steps_completed, final
 
-    recording = robot.recording()
-    outcome = RunOutcome(plan_id=plan.id, status=status, steps_completed=steps_completed, steps_total=len(plan.steps))
+
+def write_run(
+    robot: OpenRobot, cfg: SessionConfig, plan: TaskPlan, run_dir: Path, log: EventLog, status: str, steps: int
+) -> SessionResult:
+    """The episode of the run just ended, from the robot's current recording (closed first, if it records videos)."""
+    recording = robot.adapter.recording()
+    outcome = RunOutcome(plan_id=plan.id, status=status, steps_completed=steps, steps_total=len(plan.steps))
     archive = None
     if cfg.write_episode:
         write_episode(
@@ -181,7 +233,7 @@ async def run_session(
             plan_path=cfg.plan,
             scene_path=cfg.scene,
             outcome=outcome,
-            robot=RobotInfo(model=profile.name, adapter="sim_mujoco" if cfg.adapter == "sim" else "fake"),
+            robot=RobotInfo(model=robot.profile.name, adapter="sim_mujoco" if cfg.adapter == "sim" else "fake"),
             recording=recording,
             config=cfg.run_config(),
         )
@@ -189,10 +241,10 @@ async def run_session(
 
     camera = recording.camera_video
     return SessionResult(
-        run_id=run_id,
+        run_id=log.run_id,
         run_dir=run_dir,
         status=status,
-        steps_completed=steps_completed,
+        steps_completed=steps,
         steps_total=len(plan.steps),
         log=log,
         video=recording.video,
@@ -203,11 +255,23 @@ async def run_session(
 
 
 def _robot_and_perceiver(
-    cfg: SessionConfig, profile: RobotProfile, state: WorldState, run_dir: Path, log: EventLog
+    cfg: SessionConfig,
+    profile: RobotProfile,
+    state: WorldState,
+    record_dir: Path | None,
+    log: EventLog | None,
+    simulated_time: bool,
 ) -> tuple[RobotAdapter, Perceiver]:
     """The robot the session stands for and what reads its camera."""
     if cfg.adapter == "fake":
-        robot = FakeAdapter(start=state.robot.pose, watchdog_ms=cfg.watchdog_ms, capabilities=profile.capabilities)
+        robot = FakeAdapter(
+            start=state.robot.pose,
+            watchdog_ms=cfg.watchdog_ms,
+            capabilities=profile.capabilities,
+            battery_drain_per_m=profile.battery.drain_pct_per_m,
+            charge_pct_per_s=profile.battery.charge_pct_per_s,
+            simulated_time=simulated_time,
+        )
         objects = list(state.objects.values())
         # sees what the head camera would see from where the fake robot stands, as on the simulator (ADR-0024)
         noise = cfg.perception_noise
@@ -220,7 +284,7 @@ def _robot_and_perceiver(
         robot=profile,
         realtime=cfg.realtime or cfg.view,
         viewer=cfg.view,
-        record_dir=run_dir if cfg.write_episode else None,
+        record_dir=record_dir,
         record_video=cfg.record_video,
         record_camera=cfg.record_camera,
         watchdog_ms=cfg.watchdog_ms,
@@ -281,24 +345,24 @@ class StopButton:
         signal.signal(signal.SIGINT, signal.default_int_handler)
 
 
-async def _outcome(run_task: asyncio.Task, log: EventLog) -> tuple[str, int]:
-    """The run's status and completed steps. A run stopped by the operator or ended by an unexpected error is
-    recorded as such: whatever happened, the run ends in the log."""
+async def _outcome(run_task: asyncio.Task, log: EventLog, state: WorldState) -> tuple[str, int, WorldState]:
+    """The run's status, completed steps and final world. A run stopped by the operator or ended by an unexpected
+    error is recorded as such: whatever happened, the run ends in the log."""
     try:
         result = await run_task
-        return result.status, result.steps_completed
+        return result.status, result.steps_completed, result.final_state
     except asyncio.CancelledError:
         steps_completed = log.count("step.end")
         log.emit("run.end", status="aborted", steps_completed=steps_completed, reason="operator stop")
-        return "aborted", steps_completed
+        return "aborted", steps_completed, state
     except Exception as exc:  # noqa: BLE001 - whatever failed, the robot must be stopped and the run recorded
         steps_completed = log.count("step.end")
         with contextlib.suppress(Exception):
             log.emit("run.end", status="error", steps_completed=steps_completed, reason=repr(exc))
-        return "error", steps_completed
+        return "error", steps_completed, state
 
 
-async def _shut_down(robot: RobotAdapter, monitor: SafetyMonitor, stop_button: StopButton, success: bool) -> None:
+async def _stand_down(robot: RobotAdapter, monitor: SafetyMonitor, stop_button: StopButton, success: bool) -> None:
     """Each step is independent: one failing must not skip the others, and stopping the robot comes first."""
     await stop_button.wait()
     if not success and not robot.estopped:
@@ -307,5 +371,3 @@ async def _shut_down(robot: RobotAdapter, monitor: SafetyMonitor, stop_button: S
     stop_button.release()
     with contextlib.suppress(Exception):
         await monitor.stop()
-    with contextlib.suppress(Exception):
-        robot.close()
