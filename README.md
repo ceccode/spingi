@@ -116,10 +116,10 @@ Run the same plan 100 times with noisy perception and check the sim-to-real gate
 uv run spingi bench plans/demo_material_runner.yaml --scene sim/scenes/warehouse_small.yaml --adapter sim --runs 100 --noise 0.2 --gate
 ```
 
-Keep one robot on duty for a whole shift: the Go2 patrols the yard every 15 minutes for eight simulated hours, walking, and goes back to its dock to charge in between, every patrol an episode of its own (ADR-0032):
+Keep one robot on duty for a whole shift: the Go2 patrols the yard every 15 minutes for eight simulated hours and goes back to its dock to charge in between, every patrol an episode of its own (ADR-0032). `--mode physics` makes it walk, and shows what thirty-two rounds in a row do to a walking robot:
 
 ```bash
-uv run spingi shift yard_shift --for 8h --mode physics
+uv run spingi shift yard_shift --for 8h
 ```
 
 Turn episodes into a LeRobotDataset v3.0 for training tools:
