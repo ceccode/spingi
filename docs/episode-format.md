@@ -133,6 +133,18 @@ Runtime events carry `ts` in wall-clock time. To align them with the trajectory,
 | `sim.arrival` | written by the simulator, never by the runtime: the end of a walk, with `target`, `truth` and `estimate` (`{x, y, yaw}`), `error_m` (truth against estimate), `miss_m` (truth against target) and `blocked_by` when the walk was stopped. Ground truth for the gate; a real robot has none |
 | `run.end` | `status`, `steps_completed`, `reason` |
 
+## A shift
+
+A shift (`spingi shift`, ADR-0032) is one robot serving a site's schedule for hours. It leaves a folder `runs/<shift_id>/` (`s-<date>-<time>-<hex>`) that holds:
+
+| File | What it is |
+|------|------------|
+| `r-<...>/` | One episode per mission and per transit, in the format above. Its times start at 0 when that mission starts, so the viewer replays it like any run; its battery starts where the previous one left it. A transit's `plan.yaml` is the plan the shift generated (`transit_to_<place>`) |
+| `shift.json` | The report: `status` (`completed`, `estop` when the robot was e-stopped or fell, `stranded` when it could not reach where missions begin or its dock, `aborted`, `error`) and its `reason`; for every mission and transit `kind` (`mission` or `transit`), `mission`, `plan_id`, `status` (as an episode's, or `not_started` for a mission still waiting when the shift ended), `reason`, `due_s`, `start_s`, `end_s`, `late_s` (shift time in seconds), `battery_start_pct`, `battery_end_pct`, `run_id`, `episode_dir`; the `charges` on the dock (`start_s`, `end_s`, `from_pct`, `to_pct`); and the totals (`due`, `merged`, `started`, `succeeded`, `failed`, `not_started`, `transits`, `late_max_s`, `late_median_s`, `battery_min_pct`, `walked_m`) |
+| `shift.jsonl` | The shift's events, with `sim_t` in shift time: `shift.start`, `mission.due`, `mission.merged` (due again while still waiting), `mission.waits_for_charge`, `mission.start` and `mission.end` (`episode`, `mission`, `run`, `status`), `charge`, `transit.refused`, the safety monitor's events while the robot waits, `shift.end` |
+| `site.yaml` | A copy of the site the shift served |
+| `plans/` | The plans of the transits |
+
 ## Implementation status
 
 - The runtime writes the episode on every `spingi run`: the `runs/<run_id>/` folder is the episode; `--zip` also produces `runs/<run_id>.zip`. `spingi bench` does not write episodes. `spingi replay` reads `plan.yaml`, `scene.yaml`, `events.jsonl`, `trajectory.jsonl` and the manifest's `robot.adapter` and `config` to run an episode again.

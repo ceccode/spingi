@@ -454,6 +454,7 @@ class SimAdapter:
             if self._viewer is not None:
                 self._viewer.sync()
             await asyncio.sleep(step if self.realtime else 0)
+        self.sim_time_s = max(self.sim_time_s, end)  # the sum of the steps can fall a hair short of the end
         self._sample()
 
     def begin_recording(self, record_dir: Path | None, log: EventSink | None) -> None:

@@ -62,6 +62,14 @@ def test_nothing_in_the_package_imports_the_command_line():
     assert {k: v for k, v in offenders.items() if v} == {}
 
 
+def test_a_shift_runs_its_missions_through_the_session_and_never_drives_an_adapter_itself():
+    """ADR-0032: a mission is a run on a robot that already stands somewhere. The shift opens the robot and runs
+    plans through `spingi.session`; it does not build adapters, executors or perceivers of its own."""
+    imported = _imports(Path("spingi/shift.py"))
+    assert [m for m in imported if m.startswith(("spingi.adapters", "spingi.perception", "spingi.core.executor"))] == []
+    assert "spingi.session" in imported
+
+
 def test_the_mcp_server_knows_spingi_only_through_the_public_api():
     """ADR-0030: a thin skin. What it needs and the API lacks is added to the API, for every other caller too."""
     ours = [m for m in _imports(Path("spingi/mcp_server.py")) if m.split(".")[0] == "spingi"]

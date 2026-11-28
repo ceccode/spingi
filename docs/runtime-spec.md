@@ -29,6 +29,7 @@ Parts that are specified but not built yet are marked *(not implemented yet)*.
 
 - One robot at a time, described by a **robot profile** (`unitree_g1` humanoid, `unitree_go2` quadruped; ADR-0012). A plan may only use the skills the robot's capabilities allow.
 - **Sequential** tasks, composed of whitelisted skills.
+- **Shifts** (ADR-0032): one robot stays in its scene for hours and serves the missions a schedule puts in its queue, one plan and one episode each, going back to its dock to charge in between. One robot, one queue: not a fleet.
 - **Known and mapped** environment: named locations, known objects (markers or predefined classes).
 - Two targets: `SimAdapter` (MuJoCo; kinematic or walking with learned policies, indoors or on outdoor ground) and `UnitreeG1Adapter` *(not implemented yet, M4)*. A third adapter, `FakeAdapter`, is in-memory and serves unit tests.
 - v0 skills: `navigate`, `detect`, `inspect`, `pick`, `place`, `wait_for_human`, `say`.
@@ -544,7 +545,11 @@ Example. Request: *"Bring the red box from shelf A to workstation B"* in `wareho
 
 A coding agent connected through the MCP server (`spingi mcp`, ADR-0030) is a planner of the same kind: it writes a plan, and the scene too, as data; `validate_plan` and the executor decide. It is held to the same boundary as `LLMPlanner` by construction rather than by a schema: the server has no tool that moves the robot outside a plan, reaches only the fake adapter and the simulator, and answers a request for an operator with a fixed policy, never with the model's choice. It needs no API key: the model is the client's.
 
-### 7.4 Replanning
+### 7.4 Shifts: missions on a schedule
+
+A shift (`spingi shift`, `api.run_shift`, ADR-0032) does not plan: it decides which validated plan runs next and when. A **site** file names the scene, the robot, the dock and the missions, one plan file each, with the triggers that queue them (`every: 15m`). The robot is opened once (`session.open_robot`); each mission is run on it by `session.run_plan`, with its own log, safety monitor and episode, exactly as a run. Missions begin at the location the robot starts at; a robot elsewhere is brought there by a **transit**, a generated one-step `navigate` over the shortest chain of straight legs between locations that clear the obstacles (`spingi.places`), validated and recorded like any plan. Between missions the robot waits on its dock, charging (`RobotAdapter.wait`); a mission whose expected cost would take the battery under the site's floor waits for the charge. A failed mission does not end the shift; an e-stop, a fall or a robot stranded away from where it must be does. Phase 1: schedules only, nothing interrupts a running mission. Phase 2 adds events (an alarm) as triggers and interruption between steps; phase 3 live events and the queue on the console.
+
+### 7.5 Replanning
 v0: no automatic replanning. If the plan fails, escalation. v1: after `needs_human`, the operator can ask the LLMPlanner for an alternative plan starting from the current state *(not implemented yet)*.
 
 ---
@@ -760,8 +765,9 @@ Core dependencies: `pydantic`, `pyyaml`. Everything else is in the adapters and 
 │   │   ├── mcp_server.py      # MCP server for coding agents, simulation only (ADR-0030); imports only spingi.api
 │   │   ├── guides/            # workflow, scene, plan, landmarks: what an agent is given to read
 │   │   └── *.py               # cli, session, bench, metrics, replay, episode, scenes (the scene schema), scene_check,
-│   │                          # scene_map, robots, assets, dotenv
+│   │                          # scene_map, robots, assets, dotenv; shift, sites (the site schema), places (ADR-0032)
 │   ├── plans/                 # TaskPlan YAML; plans/golden/ holds the planner cases
+│   ├── sites/                 # site YAML: what a shift serves (inside the wheel too)
 │   ├── sim/scenes/            # YAML scenes (plans/ and sim/ travel inside the wheel as spingi/_assets, ADR-0027)
 │   ├── sim/models/            # G1 and Go2 models (mujoco_menagerie), one folder each with its license
 │   ├── sim/policies/          # walking policies for physics locomotion (numpy weights + settings + license)
@@ -790,6 +796,7 @@ Rule: `spingi/core` imports nothing from `adapters`, `skills`, `planner`, `perce
 | **M4.2** | The G1 in the lab | The same adapter and gate on the G1; the arm and hand methods of the port on real hardware | Gate passed for `navigate` and `inspect` on the G1; `gripper` and `move_arm` exercised in the contract tests | Not started (needs a G1) |
 | **M5** | Pilot-ready | `pick`/`place` on the G1 with standard containers (after M4.2), metrics dashboard, operating procedures | Gate passed for 4 skills; 1 day of continuous operation in the lab without `FATAL` | Not started |
 
+| **A2** | A shift in simulation | One robot serves a site's schedule for hours: missions on a schedule, transits between places, a dock and its charge, one episode per mission and a shift report (ADR-0032). Phase 1 of the mission layer | Eight simulated hours of the yard patrol every 15 minutes, walking (`spingi shift yard_shift --for 8h --mode physics`): every round started and succeeded, the battery never under the floor, every episode valid | In progress (2026-11-28). Phases 2 (alarms as triggers, interruption between steps) and 3 (live events, the queue on the console, an MCP tool) to follow |
 | **A1** | Usable by others | The package installs with one line and simulates without the repository (ADR-0027); scenes are checked like plans; a public Python API; an MCP server for coding agents | From an empty folder and the wheel alone, `spingi run demo_inspection_round --adapter sim` succeeds; an MCP client creates a scene, saves it and runs a plan on it. Both in CI | In progress (2026-11-24). Done: the wheel carries the simulator's assets and samples have names, checked by `make wheel-smoke` in CI; scenes have one strict schema, geometry checks and a map (ADR-0028); `spingi.api` is the public Python surface (ADR-0029); `spingi mcp` serves it to coding agents, in simulation only (ADR-0030), with a test in which an MCP client goes from a misspelled scene to a saved one and runs a plan in it; version 0.2.0 is prepared and a release is a tag (ADR-0031). Left: pushing the tag `v0.2.0`, which publishes the package on PyPI |
 
 M0–M3, M4.0 and A1 do not require a robot. A1 is about adoption, not about a robot: it runs alongside M4. The M3 planner evaluation calls the Claude API and is run on demand, not in CI. M4.1 and M4.2 need the hardware, a fenced area and the signed checklist; their contract tests run only with the robot connected, never in CI.

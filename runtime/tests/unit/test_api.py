@@ -266,6 +266,38 @@ def test_bench_runs_a_plan_many_times_and_checks_the_gate(tmp_path):
         api.bench("demo_inspection_round", runs=0)
 
 
+# --- shifts (ADR-0032) -------------------------------------------------------------------------------------------
+def test_sites_are_listed_read_and_checked_like_scenes_and_plans(tmp_path):
+    assert [s.name for s in api.sites(tmp_path)] == ["yard_shift"]
+    assert api.read_site("yard_shift").startswith("# Yard shift")
+    assert api.locate_site("yard_shift").name == "yard_shift.yaml"
+    check = api.check_site("yard_shift")
+    assert check.valid and check.dock == "dock" and check.missions["patrol"].steps == 9
+    assert api.site_schema()["title"] == "Spingi site"
+
+
+def test_a_shift_serves_the_schedule_and_reports_every_episode(tmp_path):
+    seen = []
+    report = api.run_shift("yard_shift", "30m", mode="fake", runs_dir=tmp_path / "runs", on_event=seen.append)
+    assert (report.status, report.due, report.succeeded, report.ok) == ("completed", 2, 2, True)
+    assert Path(report.shift_dir).parent == tmp_path / "runs"
+    assert [e.kind for e in seen].count("mission.end") == 2 and seen[-1].kind == "shift.end"
+    assert api.episode_summary(report.episodes[1].episode_dir).steps_completed == 9  # an ordinary episode
+    json.dumps(report.model_dump())
+
+
+def test_a_site_that_cannot_run_is_a_site_error_before_anything_starts(tmp_path):
+    (tmp_path / "sites").mkdir()
+    (tmp_path / "sites" / "mine.yaml").write_text(
+        "scene: lab_small\nrobot: go2\nmissions: { go: { plan: demo_material_runner } }\n"
+        "triggers: [{ every: 10m, mission: go }]\n"
+    )
+    assert "pick" in " ".join(api.check_site("mine", tmp_path).errors)  # the go2 has no arm
+    with pytest.raises(api.SiteError, match=r"missions\.go: "):
+        api.run_shift("mine", "1h", mode="fake", root=tmp_path)
+    assert not (tmp_path / "runs").exists()
+
+
 # --- what happened -----------------------------------------------------------------------------------------------
 def test_an_episode_is_read_by_its_folder_its_id_or_as_the_latest(tmp_path):
     runs = tmp_path / "runs"

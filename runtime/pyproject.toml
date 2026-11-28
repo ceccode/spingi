@@ -84,9 +84,10 @@ packages = ["spingi"]
 "sim/markers" = "spingi/_assets/sim/markers"
 "sim/scenes" = "spingi/_assets/sim/scenes"
 "plans" = "spingi/_assets/plans"
+"sites" = "spingi/_assets/sites"
 
 [tool.hatch.build.targets.sdist]
-include = ["/spingi", "/sim", "/plans", "/README.md", "/LICENSE", "/NOTICE"]
+include = ["/spingi", "/sim", "/plans", "/sites", "/README.md", "/LICENSE", "/NOTICE"]
 exclude = ["_gen_*.xml", ".DS_Store"]
 
 [tool.pytest.ini_options]
