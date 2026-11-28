@@ -2,6 +2,22 @@
 
 What changed for people who use Spingi, newest first. Decisions and their reasons are in the [ADRs](adr/README.md); the milestones are in the [spec](docs/runtime-spec.md#12-milestones).
 
+## 0.4.0 (2026-11-28)
+
+A robot can stay on duty: one robot serves a schedule of missions for hours, and goes back to its dock to charge in between (ADR-0032).
+
+### Added
+
+- **Shifts.** `spingi shift <site> --for 8h` keeps one robot in its scene and runs the missions a **site** file schedules (`every: 15m`), each a validated plan with its own episode, its times from zero. `--check` says first whether the shift can run. The report goes to `runs/<shift id>/shift.json`: every mission and transit with when it was due, started and ended, the charges, the battery, the totals.
+- A sample site, `yard_shift`: the Go2 patrols the yard every 15 minutes. `spingi sites` lists the sites, `--show NAME` prints one; the site schema is published as `docs/schemas/site.schema.json`.
+- **Transits.** A robot that is not where missions begin, or must go back to its dock, walks there over the shortest chain of straight legs between the scene's locations that clear the obstacles; every transit is a validated plan with its own episode.
+- **Dock and battery.** Between missions the robot charges on its dock; a mission that would take the battery under the site's floor waits for the charge. The robot profiles carry the battery figures, still placeholders: 0.5 % per metre walked, 0.05 % per second on the dock.
+- In the API: `run_shift`, `arun_shift`, `check_site`, `sites`, `read_site`, `locate_site`, `site_schema`.
+
+### Changed
+
+- The adapter port has two more methods, `wait(seconds, charging)` and `begin_recording(record_dir, log)`: an adapter written outside Spingi needs them to serve a shift. `run_session` is now `open_robot`, `run_plan` and `write_run`, composed as before: a run is the same run.
+
 ## 0.3.0 (2026-11-25)
 
 What the first patrol an agent wrote for a real request showed: the default simulation hid two mistakes, and the program around the runs had to read lines meant for a person.
