@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 from spingi import assets
 from spingi.core.events import Event, EventLog
@@ -169,11 +169,11 @@ def _read_site(site: Path | str | SiteFile, root: Path | str | None) -> _Site:
         problems = validate_plan(plan, default_registry(), profile.capabilities, scene.world().locations)
         errors += [f"missions.{name}: {p}" for p in problems]
         plans[name], need[name] = (plan_path, plan), walking_length(plan, scene) * drain
-        total = need[name] + back_m * drain
+        total = need[name] + 2 * back_m * drain  # from the dock: the walk to where missions begin, and back
         if total > room:
             errors.append(
-                f"missions.{name}: needs about {total:.0f} % of a charge with the walk back to the dock, more than the "
-                f"{room:g} % above the floor: split it, or lower battery.floor_pct"
+                f"missions.{name}: needs about {total:.0f} % of a charge with the walk from the dock and back, more "
+                f"than the {room:g} % above the floor: split it, or lower battery.floor_pct"
             )
     if errors:
         raise SiteError("invalid site: " + "; ".join(errors), errors)
@@ -234,6 +234,7 @@ class ShiftReport(BaseModel):
     shift_dir: str
     wall_time_s: float
 
+    @computed_field  # in the JSON too, as in a run's report: an invalid site already answers with `ok: false`
     @property
     def ok(self) -> bool:
         return self.status == "completed" and self.failed == 0 and self.not_started == 0
@@ -275,6 +276,13 @@ async def run_shift(
     finally:
         if shift.button is not None:
             shift.button.release()
+
+
+def _cancel_asked() -> bool:
+    """Whether the shift's task was asked to stop. A cancellation that lands in a mission is taken by the run, which
+    stops the robot and ends as aborted (`session.run_plan`): the shift has to look, or it would serve the next one."""
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
 
 
 @dataclasses.dataclass
@@ -356,6 +364,9 @@ class _Shift:
         try:
             while True:
                 self._queue_what_is_due()
+                if _cancel_asked():
+                    status, reason = "aborted", "operator stop"
+                    break
                 if self.robot.adapter.estopped:
                     status, reason = "estop", "the robot is e-stopped or fell: a person must reset it"
                     break

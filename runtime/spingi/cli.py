@@ -467,6 +467,8 @@ async def _shift(args) -> int:
         duration = seconds(args.duration)
     except ValueError as exc:
         raise SystemExit(f"spingi shift: --for {exc}") from exc
+    if duration <= 0:
+        raise SystemExit("spingi shift: --for a shift lasts a positive time")
 
     def say(event) -> None:
         if event.kind == "mission.end" and not args.quiet:
