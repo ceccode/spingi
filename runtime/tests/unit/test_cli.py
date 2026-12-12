@@ -195,9 +195,11 @@ def test_shift_runs_a_site_and_prints_a_line_per_episode_then_the_summary(tmp_pa
 
 
 def test_shift_json_is_the_report_and_an_invalid_site_is_refused_before_a_robot_moves(tmp_path, capsys):
-    assert main(["shift", "yard_shift", "--for", "20m", "--mode", "fake", "--runs-dir", str(tmp_path), "--json"]) == 0
-    report = api.ShiftReport.model_validate_json(capsys.readouterr().out)
-    assert (report.due, report.succeeded) == (2, 2)
+    # 1200: seconds, which the command line hands over as text
+    assert main(["shift", "yard_shift", "--for", "1200", "--mode", "fake", "--runs-dir", str(tmp_path), "--json"]) == 0
+    out = capsys.readouterr().out
+    report = api.ShiftReport.model_validate_json(out)
+    assert (report.due, report.succeeded) == (2, 2) and json.loads(out)["ok"] is True
     bad = tmp_path / "bad.yaml"
     bad.write_text(
         "scene: lab_small\nmissions: { go: { plan: yard_patrol } }\ntriggers: [{ every: 1m, mission: go }]\n"
@@ -210,6 +212,8 @@ def test_shift_json_is_the_report_and_an_invalid_site_is_refused_before_a_robot_
     assert json.loads(capsys.readouterr().out)["status"] == "invalid_site"
     with pytest.raises(SystemExit, match="--for 'soon' is not a duration"):
         main(["shift", "yard_shift", "--for", "soon"])
+    with pytest.raises(SystemExit, match="--for a shift lasts a positive time"):
+        main(["shift", "yard_shift", "--for", "0"])
 
 
 def test_scenes_and_plans_list_the_samples_and_print_one(capsys):

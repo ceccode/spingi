@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from spingi.adapters.fake import FakeAdapter
 from spingi.core.events import EventLog
 from spingi.shift import ENERGY_MARGIN, check_site, run_shift
 from spingi.sites import SiteError
@@ -97,6 +98,19 @@ def test_a_mission_the_robot_cannot_run_or_a_charge_cannot_carry_is_refused(work
                             triggers=[{"every": "1h", "mission": "huge"}]), work)  # fmt: skip
     assert any(e.startswith("missions.huge: needs about 216 % of a charge") for e in check.errors), check.errors
     assert any(e.startswith("missions.carry: ") and "pick" in e for e in check.errors), check.errors
+
+
+def test_a_mission_must_fit_a_charge_with_the_walk_from_the_dock_and_back(work):
+    """From its dock a mission takes the walk to where missions begin, its own legs and the walk back: 3 + 72 + 3 %
+    here. The shift charges for all three, so a check that counted the dock once would pass a mission it cannot
+    charge for."""
+    (work / "plans" / "double.yaml").write_text(yaml.safe_dump({"id": "double", "steps": PLANS["long"] * 2}))
+    check = check_site(site(work, dock="charger", floor=23, missions={"patrol": {"plan": "double"}}), work)
+    assert check.errors == [
+        "missions.patrol: needs about 78 % of a charge with the walk from the dock and back, more than the 77 % "
+        "above the floor: split it, or lower battery.floor_pct"
+    ]
+    assert check_site(site(work, dock="charger", floor=21, missions={"patrol": {"plan": "double"}}), work).valid
 
 
 def test_a_dock_without_a_way_back_is_refused(work):
@@ -196,6 +210,25 @@ async def test_an_estop_ends_the_shift_and_what_was_waiting_did_not_start(work):
     assert report.not_started == 1 and not report.ok
 
 
+async def test_a_stop_asked_during_a_mission_ends_the_shift_too(work, monkeypatch):
+    """A cancellation that lands in a mission is taken by the run, which ends as aborted and stops the robot. The
+    shift ends with it: it used to serve the rest of its hours, one mission after the other."""
+    walk_to, asked = FakeAdapter.walk_to, []
+
+    async def walk_and_stop(self, pose, max_speed):
+        if not asked:
+            asked.append(task.cancel())
+        await walk_to(self, pose, max_speed)
+
+    monkeypatch.setattr(FakeAdapter, "walk_to", walk_and_stop)
+    task = asyncio.ensure_future(shift(work, site(work)))
+    report = await task
+    assert (report.status, report.reason) == ("aborted", "operator stop") and not report.ok
+    assert [(e.mission, e.status, e.reason) for e in report.episodes] == [("patrol", "aborted", "operator stop")]
+    assert report.ended_s < 600  # the next patrol, due after ten minutes, did not start
+    assert json.loads((Path(report.shift_dir) / "shift.json").read_text())["status"] == "aborted"
+
+
 async def test_a_robot_that_cannot_get_back_is_stranded_and_the_shift_ends(work):
     """The fake walks through walls, so a plan can leave it in a walled pocket. With no way back over clear legs the
     robot is stranded: the shift stops instead of trying mission after mission on a robot that cannot get there."""
@@ -224,7 +257,7 @@ async def test_the_shift_record_lists_what_happened_in_order(work):
     assert kinds.index("mission.due") < kinds.index("mission.start") < kinds.index("mission.end")
     assert "charge" in kinds and "safety.armed" in kinds  # a monitor watches while the robot waits
     saved = json.loads((Path(report.shift_dir) / "shift.json").read_text())
-    assert saved["shift_id"] == report.shift_id and saved["succeeded"] == 2
+    assert saved["shift_id"] == report.shift_id and saved["succeeded"] == 2 and saved["ok"] is True
     assert (Path(report.shift_dir) / "site.yaml").read_text() == (work / "sites" / "here.yaml").read_text()
 
 

@@ -23,7 +23,8 @@ def test_a_site_names_a_scene_a_robot_its_missions_and_when_they_are_due():
 
 
 @pytest.mark.parametrize(
-    ("value", "expected"), [("90s", 90.0), ("15m", 900.0), ("8h", 28800.0), ("1.5h", 5400.0), (600, 600.0)]
+    ("value", "expected"),
+    [("90s", 90.0), ("15m", 900.0), ("8h", 28800.0), ("1.5h", 5400.0), (600, 600.0), ("3600", 3600.0)],
 )
 def test_a_duration_is_seconds_or_a_number_with_its_unit(value, expected):
     assert seconds(value) == expected

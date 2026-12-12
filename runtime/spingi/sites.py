@@ -28,7 +28,7 @@ from spingi.robots import DEFAULT_ROBOT, PROFILES
 from spingi.scenes import _lines, _Part
 
 MIN_FLOOR_PCT = 10.0  # navigate refuses to start under 10 %: a floor below it would be one the robot cannot keep
-_DURATION = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(s|m|h)\s*$")
+_DURATION = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(s|m|h)?\s*$")  # no unit: seconds, as `--for 3600` arrives as text
 _UNIT_S = {"s": 1.0, "m": 60.0, "h": 3600.0}
 
 
@@ -41,7 +41,7 @@ def seconds(value: Any) -> float:
     match = _DURATION.match(value) if isinstance(value, str) else None
     if match is None:
         raise ValueError(f"{value!r} is not a duration: a number of seconds or text such as 90s, 15m, 8h")
-    return float(match.group(1)) * _UNIT_S[match.group(2)]
+    return float(match.group(1)) * _UNIT_S[match.group(2) or "s"]
 
 
 Name = Annotated[str, Field(pattern=NAME_PATTERN)]
