@@ -2,7 +2,7 @@
 
 What changed for people who use Spingi, newest first. Decisions and their reasons are in the [ADRs](adr/README.md); the milestones are in the [spec](docs/runtime-spec.md#12-milestones).
 
-## 0.4.0 (2026-11-28)
+## 0.4.0 (2026-12-12)
 
 A robot can stay on duty: one robot serves a schedule of missions for hours, and goes back to its dock to charge in between (ADR-0032).
 
@@ -18,6 +18,10 @@ A robot can stay on duty: one robot serves a schedule of missions for hours, and
 
 - A walking robot whose base stays under its walking policy's down height for a second has fallen, even if it has not tipped over (ADR-0033): 22 cm for the Go2, 55 cm for the G1. The run ends as `estop` with `robot.fell`, its reason says so, and a shift ends as `ESTOP` instead of `STRANDED`.
 - The adapter port has two more methods, `wait(seconds, charging)` and `begin_recording(record_dir, log)`: an adapter written outside Spingi needs them to serve a shift. `run_session` is now `open_robot`, `run_plan` and `write_run`, composed as before: a run is the same run.
+
+### Fixed
+
+- The `sim` extra asks for MuJoCo below 4.1. MuJoCo 4.1.0 (1 December) refuses an attribute the ground's contacts use, so a fresh install of 0.3.0 with the simulator cannot open a scene: install 0.4.0, or `mujoco<4.1`.
 
 ## 0.3.0 (2026-11-25)
 

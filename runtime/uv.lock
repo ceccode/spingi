@@ -1709,7 +1709,7 @@ requires-dist = [
     { name = "imageio", marker = "extra == 'sim'", specifier = ">=2.34" },
     { name = "imageio-ffmpeg", marker = "extra == 'sim'", specifier = ">=0.5" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3,<3" },
-    { name = "mujoco", marker = "extra == 'sim'", specifier = ">=3.2" },
+    { name = "mujoco", marker = "extra == 'sim'", specifier = ">=3.2,<4.1" },
     { name = "numpy", marker = "extra == 'sim'", specifier = ">=1.26" },
     { name = "opencv-python-headless", marker = "extra == 'perception'", specifier = ">=4.9" },
     { name = "pandas", marker = "extra == 'export'", specifier = ">=2.1" },
