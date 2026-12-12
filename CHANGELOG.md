@@ -2,6 +2,13 @@
 
 What changed for people who use Spingi, newest first. Decisions and their reasons are in the [ADRs](adr/README.md); the milestones are in the [spec](docs/runtime-spec.md#12-milestones).
 
+## Unreleased
+
+### Changed
+
+- The simulator runs on MuJoCo 4.1, and the `sim` extra no longer keeps it out: it asks for `mujoco>=3.3.6` (ADR-0034). MuJoCo 4.1 took away the weight that let the ground's contact stiffness win over the feet's, so a walking robot now takes the ground's. The robot touches the ground as before, but a walking run is chaotic: the same seed no longer gives the run it gave with 0.4.0. Over many seeds the Go2 does as well: on the test track 100 of 130 runs succeed on MuJoCo 3.14 (101 before) and 98 on 4.1.
+- The extra's lower limit was `mujoco>=3.2`, but MuJoCo before 3.3.6 never opened a scene.
+
 ## 0.4.0 (2026-12-12)
 
 A robot can stay on duty: one robot serves a schedule of missions for hours, and goes back to its dock to charge in between (ADR-0032).

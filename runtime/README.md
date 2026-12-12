@@ -337,7 +337,7 @@ COMPLETED · 32/32 missions succeeded · 0 transits · late at most 0 s · batte
 report: runs/s-20261128-.../shift.json
 ```
 
-That is the gliding base. Walking (`--mode physics`, seed 0, 220 s), the same shift ends at 6:47 as `ESTOP`: 26 of 28 patrols succeed; the Go2 gets stuck once on the kerb, goes back to its dock and carries on, then a foot catches in the ground as it turns on its dock and it goes down, twisted on its legs. It has not tipped over, but its base stays low, and after a second that is a fall (ADR-0033). Thirty-two walking rounds in a row show what a benchmark of ten does not.
+That is the gliding base. Walking (`--mode physics`) is chaotic, and how a shift ends depends on the seed, the MuJoCo version and the machine. On MuJoCo 4.1.0, seed 0 ends at 1:02 as `ESTOP`, after 4 of 5 patrols: the Go2 tips over on the step up to the door. Seed 1 ends at 3:47 as `STRANDED`, after 15 of 16: stuck on a patrol, it does not make it back to its dock. Seed 2 completes all 32. With 0.4.0 on MuJoCo 3.14, seed 0 ended at 6:47 after 26 of 28: a foot caught in the ground as the Go2 turned on its dock and it went down, twisted on its legs, without tipping over, which after a second is a fall (ADR-0033). Thirty-two walking rounds in a row show what a benchmark of ten does not.
 
 How a shift works:
 

@@ -728,7 +728,7 @@ They are computed from the event log (`spingi.metrics`). No metric requires extr
 | Python 3.11+ | Unitree SDK, MuJoCo, ML ecosystem. | C++ in the core: premature. |
 | `pydantic` v2 | Validation and JSON for free on every contract. | plain dataclasses: no validation. |
 | `asyncio` | Concurrent safety monitor and console without threads (the one exception is the console's blocking `input()`, read in a daemon thread). | threads: harder to test. |
-| MuJoCo ≥ 3.2 (`sim` extra; 3.14 in `uv.lock`), G1 and Go2 models from mujoco_menagerie | Fast, headless, runs in CI without a GPU, both models available under BSD-3. | Isaac Sim as the only sim: heavy, needs a GPU, not in CI. |
+| MuJoCo ≥ 3.3.6 (`sim` extra; 4.1 in `uv.lock`), G1 and Go2 models from mujoco_menagerie | Fast, headless, runs in CI without a GPU, both models available under BSD-3. | Isaac Sim as the only sim: heavy, needs a GPU, not in CI. |
 | Isaac Lab (optional) | Only for RL training of policies (locomotion, grasp), outside the runtime. | – |
 | `unitree_sdk2_python` | Official SDK for the G1 and the Go2, same DDS transport *(not used yet, M4)*. | ROS2 driver: heavy dependency. |
 | Claude API, structured output (`anthropic`, `llm` extra) | Planner with validated structured output (ADR-0010). Model and provider replaceable behind `LLMPlanner`. | Forced tool use: rejected by current Claude models. |

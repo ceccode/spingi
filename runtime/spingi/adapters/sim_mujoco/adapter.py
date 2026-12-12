@@ -210,13 +210,13 @@ class SimAdapter:
         return model, data, scene
 
     def _make_walker(self, dt: float) -> Walker:
-        """The profile's walking controller on this model (physics locomotion), with the ground deciding the grip."""
+        """The profile's walking controller on this model (physics locomotion), with the ground deciding the contact."""
         if self.profile.sim.policy is None:
             raise ValueError(f"{self.profile.name} has no walking policy: physics locomotion is not available")
         walker = make_walker(self.model, self.profile.sim.policy, self.profile.sim.maneuver_policy)
         if abs(dt - walker.config.control_dt) > 1e-9:
             raise ValueError(f"physics locomotion runs at the policy's period, {walker.config.control_dt} s")
-        self._ground_decides_grip()
+        self._ground_decides_contact()
         return walker
 
     def _off_its_mark(self, mark: Pose2D, seed: int) -> Pose2D:
@@ -521,10 +521,15 @@ class SimAdapter:
         self._objects.follow_hand(self.pose)
         mujoco.mj_forward(self.model, self.data)
 
-    def _ground_decides_grip(self) -> None:
-        """The robot models give their feet contact priority, so the feet's friction would apply on any ground. Here
-        the feet keep their softness but take a negligible friction: the surface's friction applies (terrain.py)."""
+    def _ground_decides_contact(self) -> None:
+        """The robot models give their feet contact priority, so the feet's friction and softness would apply on any
+        ground. Here the feet take a negligible friction, so the surface's applies, and the whole robot the ground's
+        softness: MuJoCo averages two geoms' `solref` and `solimp`, and since 4.1 nothing weighs that average
+        (ADR-0034)."""
+        floor = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "floor")  # every ground geom has its contact
         for g in self._robot_geoms:
+            self.model.geom_solref[g] = self.model.geom_solref[floor]
+            self.model.geom_solimp[g] = self.model.geom_solimp[floor]
             if self.model.geom_priority[g] > 0:
                 self.model.geom_priority[g] = 0
                 self.model.geom_friction[g][0] = FOOT_FRICTION

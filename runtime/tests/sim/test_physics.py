@@ -78,6 +78,20 @@ async def test_the_go2_steps_up_the_kerb_of_the_test_track():
     assert adapter.fell is None and adapter.pose.x > 41.3 and adapter.base_z > 0.1 + 0.2
 
 
+@pytest.mark.parametrize("robot", ["g1", "go2"])
+def test_a_foot_on_the_ground_makes_the_grounds_contact(robot):
+    """Grip and softness are the ground's (ADR-0034): the Go2's own feet are soft enough to sink into a height field."""
+    adapter = SimAdapter(YARD, robot=robot, locomotion="physics")
+    model = adapter.model
+    standing = [(c, g) for c in adapter.data.contact for g in c.geom if g in adapter._ground_geoms]
+    adapter.close()
+    assert standing
+    for contact, ground in standing:
+        assert contact.friction[0] == model.geom_friction[ground][0]
+        assert list(contact.solref) == list(model.geom_solref[ground])
+        assert list(contact.solimp) == list(model.geom_solimp[ground])
+
+
 async def test_an_obstacle_in_the_way_is_a_contact_that_blocks_the_walk():
     adapter = SimAdapter(BLOCKED, robot="g1", locomotion="physics")
     await adapter.walk_to(Pose2D(x=6.0, y=0.5, yaw=0.0), max_speed=0.5)
