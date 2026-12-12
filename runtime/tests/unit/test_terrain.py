@@ -103,7 +103,8 @@ def test_obstacles_stand_on_the_ground_and_the_mjcf_has_one_height_field_per_pat
     assert compiled.obstacle_bases[0] == pytest.approx(0.12, abs=0.03)  # on the raised area
     xml = compiled.xml
     assert xml.count('type="hfield"') == len(patches(compiled.terrain, compiled.terrain_spec))
-    assert 'rgba="0.200 0.400 0.600 1"' in xml and 'solmix="10000"' in xml
+    assert 'rgba="0.200 0.400 0.600 1"' in xml and 'solimp="0.9 0.95 0.003"' in xml
+    assert "solmix" not in xml  # MuJoCo 4.1 took the geom attribute away (ADR-0034)
     assert f'friction="{SURFACES["gravel"].friction} ' in xml
 
 

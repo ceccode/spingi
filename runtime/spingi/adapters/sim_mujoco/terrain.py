@@ -398,14 +398,14 @@ def _vec(v: tuple) -> str:
 
 
 def contact_attrs(friction: float) -> str:
-    """Ground contact, the same for every surface but its sliding friction.
+    """Ground contact, the same for every surface but its sliding friction: a firm contact, a few millimetres of give.
 
-    MuJoCo combines two geoms' frictions by taking the larger and their contact softness by `solmix` weights. The
-    simulator gives the feet a negligible friction (`SimAdapter`), so the surface's applies, and the ground a large
-    `solmix`, so its contact stiffness applies: a firm contact, a few millimetres of give. The feet's own, much
-    softer contact lets them sink below a height field's surface and get caught between cells (ADR-0015).
+    MuJoCo combines two geoms' frictions by taking the larger and their contact softness (`solref`, `solimp`) by
+    averaging. The simulator gives the feet a negligible friction, so the surface's applies, and the robot the
+    ground's softness, so the average is the ground's (`SimAdapter._ground_decides_contact`, ADR-0034). The feet's
+    own, much softer contact lets them sink below a height field's surface and get caught between cells (ADR-0015).
     """
-    return f'friction="{friction} 0.005 0.0001" solmix="10000" solimp="0.9 0.95 0.003" condim="3"'
+    return f'friction="{friction} 0.005 0.0001" solimp="0.9 0.95 0.003" condim="3"'
 
 
 def fill_heights(model: Any, terrain: TerrainMap, spec: TerrainSpec) -> None:
