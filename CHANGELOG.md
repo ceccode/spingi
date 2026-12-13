@@ -2,7 +2,7 @@
 
 What changed for people who use Spingi, newest first. Decisions and their reasons are in the [ADRs](adr/README.md); the milestones are in the [spec](docs/runtime-spec.md#12-milestones).
 
-## Unreleased
+## 0.5.0 (2026-12-13)
 
 ### Changed
 
