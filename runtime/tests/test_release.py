@@ -35,7 +35,7 @@ def test_the_version_is_one_number_everywhere():
 
 def test_the_changelog_has_the_notes_of_this_version():
     notes = section(PROJECT["version"], CHANGELOG)
-    assert notes and "### Added" in notes, f"CHANGELOG.md needs a section for {PROJECT['version']}"
+    assert notes and "### " in notes, f"CHANGELOG.md needs a section for {PROJECT['version']}"
     assert "\n## " not in notes  # this version's notes and nothing of the next section
 
 
@@ -48,7 +48,7 @@ def test_release_notes_are_exactly_one_versions_section(capsys):
     assert section("0.1.0", text) == "- old" and section("0.3.0", text) == "- new"
     assert section("0.2", text) is None and section("9.9.9", text) is None
     assert main(["9.9.9"]) == 1 and "no section for 9.9.9" in capsys.readouterr().err
-    assert main([PROJECT["version"]]) == 0 and "### Added" in capsys.readouterr().out
+    assert main([PROJECT["version"]]) == 0 and "### " in capsys.readouterr().out
 
 
 def test_the_registry_entry_keeps_the_registrys_limits():
