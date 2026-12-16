@@ -24,6 +24,10 @@ An alarm becomes a mission that can interrupt the one in progress (ADR-0035), an
 - In the shift report `failed` no longer counts the missions that were interrupted, and `ok` also needs no mission refused.
 - A mission stays in the queue until it starts: one that is due again while it waits for its charge is merged with the one waiting, and no longer runs a second time right after it.
 
+### Fixed
+
+- **A walking Go2 no longer gets a foot caught in the ground.** With `--physics`, a hard step could sink a foot its whole radius into the ground's height field, where the simulator pinched it between two cells: the robot stood stuck or went down at the end of a walk, most often on its dock. The ground's contact is now twice as stiff (`solref` 0.01) and stops a foot within a physics step. Every walking run differs from before, since a contact number changed (ADR-0037).
+
 ## 0.5.0 (2026-12-14)
 
 ### Changed

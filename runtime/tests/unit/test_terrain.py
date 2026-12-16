@@ -3,6 +3,7 @@ that cover the ground exactly once."""
 
 import base64
 
+import mujoco
 import numpy as np
 import pytest
 
@@ -10,11 +11,16 @@ from spingi.adapters.sim_mujoco.scene import SceneError, compile_scene, load_sce
 from spingi.adapters.sim_mujoco.terrain import (
     SURFACES,
     build_terrain,
+    contact_attrs,
+    fill_heights,
+    mjcf,
     parse_terrain,
     patches,
     structures,
     viewer_copy,
 )
+
+FOOT_M = 0.022  # the radius of a Go2 foot
 
 
 def spec(**over):
@@ -103,9 +109,34 @@ def test_obstacles_stand_on_the_ground_and_the_mjcf_has_one_height_field_per_pat
     assert compiled.obstacle_bases[0] == pytest.approx(0.12, abs=0.03)  # on the raised area
     xml = compiled.xml
     assert xml.count('type="hfield"') == len(patches(compiled.terrain, compiled.terrain_spec))
-    assert 'rgba="0.200 0.400 0.600 1"' in xml and 'solimp="0.9 0.95 0.003"' in xml
+    assert 'rgba="0.200 0.400 0.600 1"' in xml and 'solref="0.01 1" solimp="0.9 0.95 0.003"' in xml
     assert "solmix" not in xml  # MuJoCo 4.1 took the geom attribute away (ADR-0034)
     assert f'friction="{SURFACES["gravel"].friction} ' in xml
+
+
+@pytest.mark.parametrize("surface", ["concrete", "asphalt", "gravel", "dirt", "grass"])
+def test_a_foot_stamped_on_a_height_field_does_not_sink_to_its_center(surface):
+    """A foot whose center goes under a height field is pinched between two cells and held there (ADR-0037). A ball
+    the size of a Go2 foot, with the ground's contact as a walking robot's feet take it (ADR-0034), comes down at
+    3.5 m/s, faster than the 2.4 m/s that caught a foot in a shift, from wherever a physics step finds it."""
+    s = parse_terrain({"extent": {"x_min": -1, "x_max": 1, "y_min": -1, "y_max": 1}, "seed": 3, "surface": surface})
+    t = build_terrain(s)
+    assets, geoms = mjcf(t, s)
+    foot = f'<body pos="0 0 1"><freejoint/><geom type="sphere" size="{FOOT_M}" mass="1" {contact_attrs(1.0)}/></body>'
+    xml = ['<mujoco><option timestep="0.005"/><asset>', *assets, "</asset><worldbody>", *geoms, foot]
+    model = mujoco.MjModel.from_xml_string("\n".join([*xml, "</worldbody></mujoco>"]))
+    fill_heights(model, t, s)
+    across_a_cell = [(0.31 + 0.02 * i, -0.47 + 0.02 * j) for i in range(5) for j in range(5)]
+    for x, y in across_a_cell:
+        for above_m in (0.001, 0.005, 0.009, 0.013, 0.017):  # 3.5 m/s is 17.5 mm a step
+            data = mujoco.MjData(model)
+            data.qpos[:3] = (x, y, t.height_at(x, y) + FOOT_M + above_m)
+            data.qvel[2] = -3.5
+            deepest = 0.0
+            for _ in range(40):
+                mujoco.mj_step(model, data)
+                deepest = max(deepest, t.height_at(data.qpos[0], data.qpos[1]) + FOOT_M - data.qpos[2])
+            assert deepest < FOOT_M, (x, y, above_m)
 
 
 def test_the_viewer_copy_decodes_to_the_same_ground():

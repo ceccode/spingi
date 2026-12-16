@@ -99,7 +99,7 @@ GO2 = RobotProfile(
         policy="go2_himloco",
         maneuver_policy="go2_robot_lab",
     ),
-    max_step_m=0.10,  # the yard's curb and the track's first step; the 15 cm one stops it most times (ADR-0034)
+    max_step_m=0.10,  # the yard's curb and the track's first step; the 15 cm one stops it half the times (ADR-0037)
 )
 
 PROFILES: dict[str, RobotProfile] = {G1.alias: G1, GO2.alias: GO2}

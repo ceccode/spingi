@@ -404,8 +404,12 @@ def contact_attrs(friction: float) -> str:
     averaging. The simulator gives the feet a negligible friction, so the surface's applies, and the robot the
     ground's softness, so the average is the ground's (`SimAdapter._ground_decides_contact`, ADR-0034). The feet's
     own, much softer contact lets them sink below a height field's surface and get caught between cells (ADR-0015).
+
+    The time constant is half MuJoCo's default and the shortest its 5 ms step takes: the ground stops a foot within
+    about a step. On the default a foot stamped at 2.4 m/s went a whole radius deep, and a height field's cells
+    pinch a foot whose center is under the surface (ADR-0037).
     """
-    return f'friction="{friction} 0.005 0.0001" solimp="0.9 0.95 0.003" condim="3"'
+    return f'friction="{friction} 0.005 0.0001" solref="0.01 1" solimp="0.9 0.95 0.003" condim="3"'
 
 
 def fill_heights(model: Any, terrain: TerrainMap, spec: TerrainSpec) -> None:
