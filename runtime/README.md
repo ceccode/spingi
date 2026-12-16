@@ -44,8 +44,8 @@ spingi scenes [--show NAME]
 spingi plans [--show NAME]
 spingi check <scene.yaml> [--plan plan.yaml] [--robot g1|go2] [--strict]
 spingi map <scene.yaml> [--plan plan.yaml] [--out map.png]
-spingi shift <site.yaml> [--for 8h] [--mode fake|kinematic|physics|realistic] [--seed K] [--on-failure abort|skip|retry]
-             [--runs-dir D] [--zip] [--check] [--json] [--quiet]
+spingi shift <site.yaml> [--for 8h] [--events timeline.yaml] [--mode fake|kinematic|physics|realistic] [--seed K]
+             [--on-failure abort|skip|retry] [--runs-dir D] [--zip] [--check] [--json] [--quiet]
 spingi sites [--show NAME]
 spingi mcp [--root DIR] [--runs-dir DIR]
 spingi --version
@@ -101,6 +101,7 @@ Sample plans and scenes:
 | any `navigate` to `workstation_B`, e.g. `tests/golden/plans/to_workstation.yaml` | `sim/scenes/lab_blocked.yaml` | – | A wall across the path: the robot stops, retries, asks the operator |
 | any `navigate` to `workstation_B` | `sim/scenes/lab_geofence.yaml` | – | A target outside the geofence: the safety monitor e-stops the robot and the run ends with status `estop` |
 | `plans/yard_patrol.yaml` | `sim/scenes/yard_outdoor.yaml` | L1 | Outdoors, for the Go2: a gauge on a pump at the end of a dirt track, an extinguisher on a loading dock up a ramp, a sign behind a kerb, back to the dock. Use `--physics`, or `--realistic` |
+| `plans/yard_check_pump.yaml`, `yard_check_dock_b.yaml`, `yard_check_door.yaml` | `sim/scenes/yard_outdoor.yaml` | L1 | One place of the yard each: go, look, come back. What the `yard_alarms` site runs when a camera raises an alarm (see [Alarms](#alarms)) |
 | `plans/test_track.yaml` | `sim/scenes/test_track.yaml` | – | A straight course of 5 m stretches from concrete to a 15 cm step; the run stops at the first stretch the robot cannot walk. Use `--physics` |
 
 ## Scenes
@@ -344,11 +345,53 @@ How a shift works:
 - **Every mission is a run** on a robot that already stands somewhere: validated by the executor, watched by its own safety monitor, with its own episode, its times from zero. The viewer replays it like any other.
 - **Missions begin where plans begin**, at the location the robot starts at (a site whose scene has none is refused). A robot that is elsewhere, on a dock away from it or after a mission that stopped halfway, is first brought there by a **transit**: a generated `navigate` over the shortest chain of straight legs between locations that clear the obstacles, recorded as an episode too.
 - **The dock and the battery.** Between missions the robot waits on its dock, charging. A mission whose legs and walk back to the dock would take the battery under the floor (with 20 % of margin) waits for the charge, and starts late: the report says how late. The figures, 0.5 % per metre walked and 0.05 % per second on the dock, are placeholders in the robot profile until the first robot.
-- **The queue.** Missions due together go by priority, then by when they were due; a mission due again while it still waits is queued once (`merged`). Nothing interrupts a running mission yet: alarms as triggers and interruption between steps come next.
+- **The queue.** Missions due together go by priority, then by when they were due; a mission due again while it still waits is queued once (`merged`). A mission of higher priority interrupts the running one between two steps (see [Alarms](#alarms)); one of the same priority waits for it to end.
 - **When it stops.** A mission that fails does not end the shift: the robot goes back to its dock and the next mission is tried. An e-stop or a fall ends it (`ESTOP`), and so does a robot that cannot get back to where missions begin or to its dock (`STRANDED`): a person must look at it. Ctrl+C, or a program that cancels the task of `api.arun_shift`, stops the robot and ends the shift as `ABORTED`, also in the middle of a mission; the report is still written. Missions still waiting are reported as not started.
 - **Time is the robot's.** In simulation waiting costs nothing: eight hours of the yard patrol, walking, take a few minutes; on the fake robot, a fraction of a second.
 
 `--check` says whether the shift can run: every plan valid for the scene and the robot, the dock reachable, each mission within one charge with the walk from the dock and back, and what each mission walks and takes. The shift leaves `runs/<shift id>/` with an episode folder per mission and transit, `shift.json` (the report) and `shift.jsonl` (its events), described in [docs/episode-format.md](https://github.com/ceccode/spingi/blob/main/docs/episode-format.md#a-shift). In Python: `api.check_site(site)` and `api.run_shift(site, "8h", mode="physics")`.
+
+### Alarms
+
+A shift also takes what happens outside the robot (ADR-0035). An **event** is a name, a time and a small mapping; a trigger of the site waits for it, and its mission, more urgent than the patrol, interrupts the patrol:
+
+```yaml
+missions:
+  patrol:       { plan: yard_patrol, priority: 1 }
+  check_pump:   { plan: yard_check_pump, priority: 5 }   # a plan with an inspect step at the place
+triggers:
+  - { every: 20m, mission: patrol }
+  - { on: alarm, where: { camera: cam_pump }, mission: check_pump }   # the first trigger that matches takes the event
+```
+
+In simulation the events come from a **timeline** file, in `events/` of the working folder or among the samples: events written with their time, or drawn from the shift's `--seed`, so the same seed gives the same shift.
+
+```yaml
+events:
+  - { at: 40s, name: alarm, data: { camera: cam_pump } }
+draw:
+  - { name: alarm, count: 20, every: 20m, between: [5s, 85s], data: { camera: [cam_pump, cam_dock_b, cam_door] } }
+```
+
+```bash
+uv run spingi shift yard_alarms --events yard_alarms --for 7h
+```
+
+```
+[0:01:18] event   alarm            camera=cam_dock_b
+[0:01:24] mission patrol           PREEMPTED battery 71 %  r-20261216-...
+[0:01:44] transit to dock          SUCCESS  battery 67 %  r-20261216-...
+[0:02:44] mission check_dock_b     SUCCESS  battery 45 %  r-20261216-...
+...
+COMPLETED · 21/41 missions succeeded · 20 interrupted · 20/20 events looked at: median 72 s, p95 90 s · 20 transits · late at most 62 s · battery at least 42 % (floor 20 %) · 1858 m walked · 6:41:39 simulated in 84 s
+```
+
+- **Between two steps, never inside one.** The alarm waits for the step in progress to end; the patrol's episode ends as `aborted` with reason `preempted`. A patrol is not resumed: the next one on the schedule replaces it. An interrupted mission that an event queued goes back in the queue and runs again from its start. Transits are not interrupted.
+- **The robot goes home first.** The alarm's mission begins where every mission begins, so the robot first walks there by a transit, then runs the alarm's plan with the legs its author wrote. The detour is in the measure.
+- **The measure** is the time from the event to the first look at its place: the first `inspect` that succeeds in its mission, counted from the event's own time. `shift.json` lists every event with what became of it (`answered`, `no_look`, `waiting`, `refused`, `unmatched`), when and where the robot looked, and gives the median, the 95th percentile and the largest.
+- **A second alarm** for a mission still waiting is answered by the same run. An event no trigger waits for is recorded and changes nothing. A mission waiting for its charge gives way to a more urgent one.
+
+The sample is twenty alarms, one in each of the first twenty patrols of the yard, at a time and from a camera the seed draws. Gliding, on seeds 0, 1 and 2, all sixty alarms interrupt their patrol and are looked at in the right place: within two minutes at the 95th percentile (median 74 s, p95 94 s, at most 98 s), and no transit leg crosses an obstacle. Walking (`--mode physics`) does not get through the sample: over 30 seeds on MuJoCo 4.1.0, every shift ended on the walk home from the loading dock, 29 with a fall and one with the Go2 stuck, none past its fifth alarm. The transit from dock B to the dock is a straight leg that clears every obstacle and leaves the ramp by its side, 25 cm up: a transit's legs know boxes, not ground. Of the 53 alarms received before that, 23 were looked at, each in the right place (median 120 s, p95 140 s, at most 155 s). With the same site and a timeline whose alarms all come on the patrol's first leg, so that every patrol is interrupted at the pump and the way home is flat, the walking shift completes on seeds 0, 1 and 2: 60 of 60 alarms looked at, median 117 s, p95 137 s, at most 142 s.
 
 ## Export to LeRobot
 
@@ -405,7 +448,7 @@ print(report.summary.viewer)          # how to open the run in the viewer
 | `run(plan, scene, robot=, mode=, ...)`, `arun(...)` | One run: its status, its episode, a summary with every step, the timeline, the metrics and the frames |
 | `bench(plan, scene, runs=, ...)`, `abench(...)` | Many runs and the sim-to-real gate: `report.passed` |
 | `sites()`, `read_site(name)`, `check_site(site)`, `site_schema()` | What a shift serves, and whether it can run |
-| `run_shift(site, duration, mode=, ...)`, `arun_shift(...)` | One robot serving a site's schedule: every mission and transit, the charges, the totals |
+| `run_shift(site, duration, mode=, events=, ...)`, `arun_shift(...)` | One robot serving a site's schedule and the events of a timeline: every mission and transit, every event and when the robot looked at its place, the charges, the totals |
 | `episodes()`, `episode_summary(run)`, `events(run, kinds=, offset=, limit=)`, `frame(run, ref)` | What happened in a run, by run id, `latest` or folder |
 
 `mode` says how close to the real robot the run is: `fake` (the in-memory robot, the default of `run`), `kinematic` (MuJoCo, the base glides), `physics` (the robot walks), `realistic` (walking with drifting odometry, a noisy camera and tags read from frames). A scene or a plan is named as on the command line; a plan can also be a mapping or a `TaskPlan`. A step that needs a person gets `on_failure` (`abort` by default) as the answer. Nothing is printed, and what cannot start raises before a run folder is made: `api.PlanError`, `api.SceneError`, `api.UnknownSample`, `ValueError`. In a program with an event loop use `arun` and `abench`; cancelling the task stops the robot, ends the run as aborted and still writes the episode.

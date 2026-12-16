@@ -2,6 +2,25 @@
 
 What changed for people who use Spingi, newest first. Decisions and their reasons are in the [ADRs](adr/README.md); the milestones are in the [spec](docs/runtime-spec.md#12-milestones).
 
+## Unreleased
+
+An alarm becomes a mission that can interrupt the one in progress (ADR-0035).
+
+### Added
+
+- **Events as triggers.** A trigger of a site waits for an event from outside the robot: `{ on: alarm, where: { camera: cam_east }, mission: check_east }`. The first trigger that matches takes the event; an event no trigger waits for is recorded as `unmatched`. The published site schema says a trigger is a schedule (`every`) or an event (`on`).
+- **A timeline for a simulated shift.** `spingi shift <site> --events <timeline>` says what happens outside the robot: events written with their time, and events drawn from the shift's `--seed` (so many, in a window of every period, a value chosen from a list), so the same seed gives the same shift. Timelines are found like sites: a file, a name in `events/` of the working folder, or a sample. The shift keeps a copy as `events.yaml`.
+- **Interruption between two steps.** A mission of higher priority interrupts the running one between two steps, never inside one. Its episode ends as `aborted` with reason `preempted`, in the format of every episode. An interrupted mission of the schedule is not resumed; an interrupted mission that an event queued goes back in the queue and runs again from its start. The line of an interrupted mission reads `PREEMPTED`.
+- **What became of every event.** `shift.json` lists the events with their outcome (`answered`, `no_look`, `waiting`, `refused`, `unmatched`), when and where the robot looked, and the time from each event to the first look at its place: the first `inspect` that succeeds in its mission. The totals give the median, the 95th percentile and the largest, and count the missions `interrupted` and `refused`. `shift.jsonl` gains `event.received`, `event.unmatched`, `event.answered`, `mission.queued`, `mission.interrupted` and `mission.refused`.
+- Samples: the site `yard_alarms`, its timeline `yard_alarms` and the plans `yard_check_pump`, `yard_check_dock_b` and `yard_check_door`. `spingi shift yard_alarms --events yard_alarms --for 7h` is twenty alarms, one in each of the first twenty patrols of the yard. Gliding, all twenty are looked at in the right place, within two minutes at the 95th percentile (measured: 94 s over three seeds). Walking, no shift gets through them: the straight way home from the loading dock leaves the ramp by its side, and the Go2 falls there (30 seeds of 30); 23 of the 53 alarms received before that were looked at, within two and a half minutes at the 95th percentile (measured: 140 s).
+- In the API: `run_shift(..., events=)` and `TimelineError`.
+
+### Changed
+
+- **Priority interrupts**, also between two missions of the schedule: a mission of higher priority no longer waits for the running one to end. No sample had two priorities.
+- In the shift report `failed` no longer counts the missions that were interrupted, and `ok` also needs no mission refused.
+- A mission stays in the queue until it starts: one that is due again while it waits for its charge is merged with the one waiting, and no longer runs a second time right after it.
+
 ## 0.5.0 (2026-12-14)
 
 ### Changed
