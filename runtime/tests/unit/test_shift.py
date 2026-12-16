@@ -13,7 +13,7 @@ from spingi.core.events import EventLog
 from spingi.shift import ENERGY_MARGIN, check_site, run_shift
 from spingi.sites import SiteError
 from spingi.timeline import TimelineError, parse_timeline
-from tests.conftest import transit_legs_through_obstacles
+from tests.conftest import transit_legs_not_to_walk
 
 SCENE = {
     "robot": {"pose": {"x": 0, "y": 0, "yaw": 0}},
@@ -127,6 +127,16 @@ def test_a_dock_without_a_way_back_is_refused(work):
     assert check.errors == ["dock: no way between 'base', where missions begin, and the dock 'charger'"]
 
 
+def test_a_dock_up_a_step_the_robot_does_not_take_is_refused(work):
+    """The way to the dock is one the site's robot can walk (ADR-0036): a curb of 10 cm is a step for the Go2 and
+    an edge too high for the G1."""
+    curb = {"extent": SCENE["safety"]["geofence"], "raised": [{"x": [-2, 2], "y": [3, 7], "height_m": 0.10}]}
+    (work / "scenes" / "site.yaml").write_text(yaml.safe_dump({**SCENE, "terrain": curb}))
+    assert check_site(site(work, dock="charger"), work).valid
+    check = check_site(site(work, robot="g1", dock="charger"), work)
+    assert check.errors == ["dock: no way between 'base', where missions begin, and the dock 'charger'"]
+
+
 async def test_a_site_that_cannot_run_raises_before_a_robot_is_opened(work):
     with pytest.raises(SiteError, match="dock: no location 'attic'"):
         await shift(work, site(work, dock="attic"))
@@ -191,6 +201,30 @@ async def test_a_dock_away_from_where_missions_begin_is_reached_and_left_by_tran
     transit = yaml.safe_load((Path(report.shift_dir) / "plans" / "transit_to_base.yaml").read_text())
     assert transit["steps"][0]["skill"] == "navigate" and transit["steps"][0]["params"]["to"] == "base"
     assert report.charges and report.charges[0].from_pct < report.charges[0].to_pct
+
+
+async def test_a_transit_leaves_a_raised_area_by_its_ramp_and_not_off_its_side(work):
+    """ADR-0036: the mission ends up a ramp, on a raised area 45 cm above the dock beside it. The straight leg to
+    the dock clears every obstacle and goes off the side: the transit walks down the ramp and around instead."""
+    ground = {
+        "extent": SCENE["safety"]["geofence"],
+        "ramps": [{"x": [3, 6], "y": [-1, 1], "from_m": 0.0, "to_m": 0.45, "along": "x"}],
+        "raised": [{"x": [6, 9], "y": [-1, 1], "height_m": 0.45}],
+    }
+    on_it, beside_it = {"pose": {"x": 7, "y": 0}}, {"pose": {"x": 7, "y": -4}}
+    places = {"base": SCENE["locations"]["base"], "top": on_it, "below": beside_it}
+    (work / "scenes" / "site.yaml").write_text(yaml.safe_dump({**SCENE, "locations": places, "terrain": ground}))
+    (work / "plans" / "up.yaml").write_text(yaml.safe_dump(
+        {"id": "up", "steps": [{"skill": "navigate", "params": {"to": "top"}}]}))  # fmt: skip
+    path = site(work, dock="below", missions={"up": {"plan": "up"}}, triggers=[{"every": "1h", "mission": "up"}])
+    report = await shift(work, path, hours=0.5)
+    assert [(e.kind, e.mission, e.status) for e in report.episodes] == [
+        ("mission", "up", "success"),
+        ("transit", "below", "success"),
+    ]
+    transit = yaml.safe_load((Path(report.shift_dir) / "plans" / "transit_to_below.yaml").read_text())
+    assert (transit["steps"][0]["params"]["via"], transit["steps"][0]["params"]["to"]) == (["base"], "below")
+    assert transit_legs_not_to_walk(report) == []
 
 
 async def test_a_mission_that_needs_more_charge_waits_for_it_on_the_dock(work):
@@ -585,12 +619,13 @@ def test_the_alarms_sample_can_run_and_a_charge_carries_a_patrol_and_a_check():
 async def test_twenty_alarms_during_the_patrols_of_the_yard_are_each_looked_at_in_their_place(tmp_path):
     """ADR-0035, on the samples: an alarm in each of the first twenty patrols, at a time and from a camera the seed
     draws. Every one interrupts its patrol and is looked at in its camera's place, within two minutes at the 95th
-    percentile, and the robot gets home each time by legs that clear the yard's obstacles."""
+    percentile, and the robot gets home each time by legs that clear the yard's obstacles and go over no edge of its
+    ground higher than the Go2's walking takes: from the loading dock by the foot of its ramp (ADR-0036)."""
     report = await run_shift("yard_alarms", 7 * 3600, mode="fake", runs_dir=tmp_path, events="yard_alarms")
     assert (report.status, report.failed, report.refused, report.not_started) == ("completed", 0, 0, 0)
     assert (len(report.events), report.answered, report.interrupted) == (20, 20, 20)
     assert all(e.looked_at == CAMERA_PLACES[e.data["camera"]] for e in report.events)
     assert all(e.interrupted_by in ALARM_CHECKS for e in report.episodes if e.reason == "preempted")
     assert report.to_look_median_s <= report.to_look_p95_s <= 120.0
-    assert report.transits >= 15 and transit_legs_through_obstacles(report) == []
+    assert report.transits >= 15 and transit_legs_not_to_walk(report) == []
     assert report.battery_min_pct > report.floor_pct

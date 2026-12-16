@@ -7,7 +7,7 @@ from pathlib import Path
 
 from spingi.core.events import EventLog
 from spingi.shift import run_shift
-from tests.conftest import transit_legs_through_obstacles
+from tests.conftest import transit_legs_not_to_walk
 
 
 async def test_an_hour_of_the_yard_shift_gliding(tmp_path):
@@ -45,7 +45,7 @@ async def test_an_hour_of_alarms_in_the_yard_gliding(tmp_path):
     assert (len(report.events), report.answered, report.interrupted) == (3, 3, 3)
     places = {"cam_pump": "pump_A", "cam_dock_b": "dock_B", "cam_door": "door_C"}
     assert all(e.looked_at == places[e.data["camera"]] and e.to_look_s <= 120.0 for e in report.events)
-    assert report.transits > 0 and transit_legs_through_obstacles(report) == []
+    assert report.transits > 0 and transit_legs_not_to_walk(report) == []
     for episode in (e for e in report.episodes if e.interrupted_by):
         folder = Path(episode.episode_dir)  # the episode format as it was: aborted, and the reason in its last event
         manifest = json.loads((folder / "manifest.json").read_text())
