@@ -20,6 +20,7 @@ from spingi.assets import (
     leading_comment,
     resolve_plan,
     resolve_scene,
+    resolve_timeline,
     summary,
 )
 
@@ -88,6 +89,16 @@ def test_a_working_folder_can_be_given_and_the_answer_is_then_a_full_path(tmp_pa
     assert resolve_plan("round", root=tmp_path) == tmp_path / "plans" / "round.yaml"
     assert resolve_plan("plans/round.yaml", root=tmp_path) == tmp_path / "plans" / "round.yaml"
     assert resolve_plan("yard_patrol", root=tmp_path) == PLANS_DIR / "yard_patrol.yaml"
+
+
+def test_a_timeline_is_found_like_a_site_a_file_or_a_name_of_the_working_folder(tmp_path):
+    """ADR-0035: what `spingi shift --events` takes."""
+    (tmp_path / "events").mkdir()
+    mine = tmp_path / "events" / "night.yaml"
+    mine.write_text("events: []\n")
+    assert resolve_timeline("night", root=tmp_path) == mine == resolve_timeline("events/night.yaml", root=tmp_path)
+    with pytest.raises(UnknownSample, match=r"no timeline 'day': not a file, not in events/"):
+        resolve_timeline("day", root=tmp_path)
 
 
 def test_an_unknown_reference_names_the_samples():

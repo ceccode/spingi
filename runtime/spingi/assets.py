@@ -26,6 +26,7 @@ MARKERS_DIR = ASSETS_DIR / "sim" / "markers"  # tag36h11_NN.png, ids 0..63
 SCENES_DIR = ASSETS_DIR / "sim" / "scenes"
 PLANS_DIR = ASSETS_DIR / "plans"
 SITES_DIR = ASSETS_DIR / "sites"  # what a shift serves (ADR-0032)
+EVENTS_DIR = ASSETS_DIR / "events"  # timelines: what happens outside the robot in a simulated shift (ADR-0035)
 
 DEFAULT_SCENE = "lab_small"
 
@@ -51,6 +52,16 @@ def bundled_plans() -> dict[str, Path]:
 def bundled_sites() -> dict[str, Path]:
     """The sample sites, by name (`yard_shift`)."""
     return _samples(SITES_DIR)
+
+
+def bundled_timelines() -> dict[str, Path]:
+    """The sample timelines, by name (`yard_alarms`)."""
+    return _samples(EVENTS_DIR)
+
+
+def resolve_timeline(ref: Path | str, root: Path | str | None = None, confined: bool = False) -> Path:
+    """The timeline file `ref` stands for: a path, a timeline of the working folder's `events/`, or a sample."""
+    return _confined(_resolve(ref, root, "events", "events", bundled_timelines(), "timeline"), root, ref, confined)
 
 
 def resolve_site(ref: Path | str, root: Path | str | None = None, confined: bool = False) -> Path:
