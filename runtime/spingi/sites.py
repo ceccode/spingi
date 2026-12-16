@@ -106,6 +106,14 @@ class SiteTrigger(_Part):
     on: Name | None = Field(default=None, description="the name of the event that makes the mission due: alarm")
     where: EventData = Field(default_factory=dict, description="with on: what the event's data must hold, key by key")
 
+    @model_validator(mode="before")
+    @classmethod
+    def _on_is_a_word(cls, data: Any) -> Any:
+        """YAML 1.1, which PyYAML reads, takes a bare `on` for the boolean true: the key arrives as `True`."""
+        if isinstance(data, dict) and True in data and "on" not in data:
+            return {("on" if key is True else key): value for key, value in data.items()}
+        return data
+
     @model_validator(mode="after")
     def _a_schedule_or_an_event(self) -> SiteTrigger:
         problems = []

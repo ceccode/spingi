@@ -13,6 +13,7 @@ from spingi.core.events import EventLog
 from spingi.shift import ENERGY_MARGIN, check_site, run_shift
 from spingi.sites import SiteError
 from spingi.timeline import TimelineError, parse_timeline
+from tests.conftest import transit_legs_through_obstacles
 
 SCENE = {
     "robot": {"pose": {"x": 0, "y": 0, "yaw": 0}},
@@ -569,3 +570,27 @@ async def test_a_file_that_is_not_a_timeline_is_refused_before_a_robot_is_opened
     with pytest.raises(TimelineError, match="no timeline 'night'"):
         await run_shift(alarm_site(work), 60, mode="fake", runs_dir=work / "runs", root=work, events="night")
     assert not (work / "runs").exists()
+
+
+CAMERA_PLACES = {"cam_pump": "pump_A", "cam_dock_b": "dock_B", "cam_door": "door_C"}
+ALARM_CHECKS = {"check_pump", "check_dock_b", "check_door"}
+
+
+def test_the_alarms_sample_can_run_and_a_charge_carries_a_patrol_and_a_check():
+    check = check_site("yard_alarms")
+    assert check.valid and check.start == "dock" and set(check.missions) == {"patrol", *ALARM_CHECKS}
+    assert all(check.missions["patrol"].need_pct + check.missions[m].need_pct < 80 for m in ALARM_CHECKS)
+
+
+async def test_twenty_alarms_during_the_patrols_of_the_yard_are_each_looked_at_in_their_place(tmp_path):
+    """ADR-0035, on the samples: an alarm in each of the first twenty patrols, at a time and from a camera the seed
+    draws. Every one interrupts its patrol and is looked at in its camera's place, within two minutes at the 95th
+    percentile, and the robot gets home each time by legs that clear the yard's obstacles."""
+    report = await run_shift("yard_alarms", 7 * 3600, mode="fake", runs_dir=tmp_path, events="yard_alarms")
+    assert (report.status, report.failed, report.refused, report.not_started) == ("completed", 0, 0, 0)
+    assert (len(report.events), report.answered, report.interrupted) == (20, 20, 20)
+    assert all(e.looked_at == CAMERA_PLACES[e.data["camera"]] for e in report.events)
+    assert all(e.interrupted_by in ALARM_CHECKS for e in report.episodes if e.reason == "preempted")
+    assert report.to_look_median_s <= report.to_look_p95_s <= 120.0
+    assert report.transits >= 15 and transit_legs_through_obstacles(report) == []
+    assert report.battery_min_pct > report.floor_pct

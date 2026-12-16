@@ -1,0 +1,17 @@
+# Check the loading dock (level L1, outdoors): up the ramp to dock B, a look at the extinguisher, back down the ramp
+# to the dock. What the yard_alarms site runs when the loading dock camera raises an alarm. For the Go2 on
+# sim/scenes/yard_outdoor.yaml.
+id: yard_check_dock_b
+description: "Alarm at the loading dock: go up the ramp and look at the extinguisher, come back to the dock"
+deadline_s: 300
+steps:
+  - skill: navigate
+    params: { to: dock_B, via: [yard_gate, ramp_foot, ramp_top], max_speed: 0.8 }
+    deadline_s: 150
+    on_failure: { retry: 1, then: needs_human }
+  - skill: inspect
+    params: { target: dock_B, checks: ["present:extinguisher"] }
+  - skill: navigate
+    params: { to: dock, via: [ramp_top, ramp_foot], max_speed: 0.8 }
+    deadline_s: 120
+    on_failure: { retry: 1, then: needs_human }

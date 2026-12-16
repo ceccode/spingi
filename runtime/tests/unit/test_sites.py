@@ -84,6 +84,24 @@ def test_an_event_is_a_trigger_too_and_says_which_events_it_waits_for():
     assert not schedule.matches("alarm", {})
 
 
+def test_a_bare_on_in_yaml_is_the_key_and_not_the_boolean_it_reads_as(tmp_path):
+    """YAML 1.1 reads `on` as true, so `{ on: alarm }` arrives with the key `True`: a site file is still written
+    without quotes."""
+    path = tmp_path / "site.yaml"
+    path.write_text(
+        "scene: yard_outdoor\nmissions: { check: { plan: yard_patrol } }\n"
+        "triggers:\n  - { on: alarm, where: { camera: cam_east }, mission: check }\n"
+        '  - { "on": door_open, mission: check }\n'
+    )
+    alarm, door = load_site(path).triggers
+    assert (alarm.on, alarm.where, door.on) == ("alarm", {"camera": "cam_east"}, "door_open")
+    path.write_text(
+        "scene: yard_outdoor\nmissions: { check: { plan: yard_patrol } }\ntriggers: [{ on: yes, mission: check }]\n"
+    )
+    with pytest.raises(SiteError, match=r"triggers\.0\.on: Input should be a valid string"):
+        load_site(path)  # an event cannot be called yes, no, on or off: YAML reads those as true and false
+
+
 def test_the_published_schema_says_a_trigger_is_a_schedule_or_an_event():
     """docs/schemas/site.schema.json is generated from the model: regenerate it with `make schemas`."""
     published = Path(__file__).resolve().parents[3] / "docs" / "schemas" / "site.schema.json"
@@ -109,9 +127,16 @@ def test_a_yaml_mistake_is_a_site_error(tmp_path):
 
 
 def test_the_sample_is_a_site_and_is_found_by_name():
-    assert set(bundled_sites()) == {"yard_shift"}
+    assert set(bundled_sites()) == {"yard_alarms", "yard_shift"}
     site = load_site(resolve_site("yard_shift"))
     assert (site.scene, site.robot, site.dock) == ("yard_outdoor", "go2", "dock")
+
+
+def test_the_alarms_sample_has_a_check_for_every_camera_more_urgent_than_the_patrol():
+    site = load_site(resolve_site("yard_alarms"))
+    checks = {t.where["camera"]: t.mission for t in site.triggers if t.on == "alarm"}
+    assert checks == {"cam_pump": "check_pump", "cam_dock_b": "check_dock_b", "cam_door": "check_door"}
+    assert all(site.missions[m].priority > site.missions["patrol"].priority for m in checks.values())
 
 
 def test_the_schema_is_published_and_takes_durations_as_text_or_seconds():

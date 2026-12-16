@@ -241,6 +241,20 @@ def test_shift_takes_a_timeline_of_events_and_says_what_became_of_them(tmp_path,
     assert "no timeline 'no_such_timeline'" in capsys.readouterr().err
 
 
+def test_shift_on_the_alarms_sample_shows_the_patrol_an_alarm_interrupted(tmp_path, capsys):
+    args = ["shift", "yard_alarms", "--events", "yard_alarms", "--for", "25m", "--mode", "fake"]
+    assert main([*args, "--runs-dir", str(tmp_path)]) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    kinds = [(line.split()[1], line.split()[2], line.split()[3]) for line in lines[:4]]
+    assert kinds == [
+        ("event", "alarm", "camera=cam_dock_b"),
+        ("mission", "patrol", "PREEMPTED"),
+        ("transit", "to", "dock"),
+        ("mission", "check_dock_b", "SUCCESS"),
+    ]
+    assert lines[-2].startswith("COMPLETED · 2/4 missions succeeded · 2 interrupted · 2/2 events looked at: median ")
+
+
 def test_scenes_and_plans_list_the_samples_and_print_one(capsys):
     assert main(["scenes"]) == 0
     listed = dict(line.split(maxsplit=1) for line in capsys.readouterr().out.splitlines())

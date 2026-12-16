@@ -55,7 +55,9 @@ def test_an_installed_package_reads_its_own_copy(tmp_path):
 
 def test_samples_are_known_by_name():
     assert set(bundled_scenes()) >= {"lab_small", "warehouse_small", "yard_outdoor", "test_track"}
-    assert set(bundled_plans()) == {"demo_inspection_round", "demo_material_runner", "test_track", "yard_patrol"}
+    checks = {"yard_check_pump", "yard_check_dock_b", "yard_check_door"}  # what yard_alarms runs on an alarm
+    runs = {"demo_inspection_round", "demo_material_runner", "test_track", "yard_patrol"}
+    assert set(bundled_plans()) == runs | checks
     assert "planner_cases" not in bundled_plans()  # the planner's golden cases are not plans to run
 
 

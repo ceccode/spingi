@@ -2,6 +2,7 @@
 
 import pytest
 
+from spingi.assets import bundled_timelines, resolve_timeline
 from spingi.timeline import TimelineError, load_timeline, parse_timeline, timeline_errors, timeline_events
 
 HOUR = 3600.0
@@ -108,3 +109,11 @@ def test_a_timeline_is_read_from_a_file_and_an_empty_one_has_no_events(tmp_path)
     (event,) = timeline_events(load_timeline(path), HOUR)
     assert (event.at_s, event.data) == (120.0, {"camera": "cam_gate"})
     assert timeline_events(parse_timeline({}), HOUR) == []
+
+
+def test_the_sample_draws_one_alarm_in_each_of_the_first_twenty_patrols():
+    assert set(bundled_timelines()) == {"yard_alarms"}
+    events = timeline_events(load_timeline(resolve_timeline("yard_alarms")), 7 * HOUR, seed=0)
+    assert len(events) == 20 and {e.name for e in events} == {"alarm"}
+    assert all(5.0 <= e.at_s - 1200.0 * n <= 85.0 for n, e in enumerate(events))
+    assert {e.data["camera"] for e in events} == {"cam_pump", "cam_dock_b", "cam_door"}

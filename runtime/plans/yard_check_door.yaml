@@ -1,0 +1,16 @@
+# Check the door (level L1, outdoors): up the kerb head on, a look at the sign on the building door, back to the
+# dock. What the yard_alarms site runs when the door camera raises an alarm. For the Go2 on
+# sim/scenes/yard_outdoor.yaml.
+id: yard_check_door
+description: "Alarm at the building door: go up the kerb and look at the door sign, come back to the dock"
+deadline_s: 240
+steps:
+  - skill: navigate
+    params: { to: door_C, via: [kerb_front], max_speed: 0.6 }
+    deadline_s: 120
+    on_failure: { retry: 1, then: needs_human }
+  - skill: inspect
+    params: { target: door_C, checks: ["present:door_sign"] }
+  - skill: navigate
+    params: { to: dock, via: [kerb_front], max_speed: 0.8 }
+    deadline_s: 60

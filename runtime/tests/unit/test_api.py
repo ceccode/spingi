@@ -268,7 +268,7 @@ def test_bench_runs_a_plan_many_times_and_checks_the_gate(tmp_path):
 
 # --- shifts (ADR-0032) -------------------------------------------------------------------------------------------
 def test_sites_are_listed_read_and_checked_like_scenes_and_plans(tmp_path):
-    assert [s.name for s in api.sites(tmp_path)] == ["yard_shift"]
+    assert [s.name for s in api.sites(tmp_path)] == ["yard_alarms", "yard_shift"]
     assert api.read_site("yard_shift").startswith("# Yard shift")
     assert api.locate_site("yard_shift").name == "yard_shift.yaml"
     check = api.check_site("yard_shift")

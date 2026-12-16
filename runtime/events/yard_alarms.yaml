@@ -1,0 +1,9 @@
+# Yard alarms: twenty camera alarms, one during each of the first twenty patrols of the yard_alarms site. The time
+# in the patrol and the camera are drawn from the shift's seed. For
+# `spingi shift yard_alarms --events yard_alarms --for 7h`.
+draw:
+  - name: alarm
+    count: 20
+    every: 20m           # the patrol's schedule
+    between: [5s, 85s]   # a gliding patrol takes 99 s, a walking one about 165 s
+    data: { camera: [cam_pump, cam_dock_b, cam_door] }
