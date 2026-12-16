@@ -6,7 +6,16 @@ import pytest
 
 from spingi.assets import bundled_plans, bundled_scenes
 from spingi.core.plan import TaskPlan, load_plan
-from spingi.scene_check import CLEARANCE_M, check_plan, check_scene, segment_hits_box, walking_length
+from spingi.robots import G1, GO2
+from spingi.scene_check import (
+    CLEARANCE_M,
+    built_height,
+    check_plan,
+    check_scene,
+    first_step_on,
+    segment_hits_box,
+    walking_length,
+)
 from spingi.scenes import SceneFile, load_scene, parse_scene
 
 
@@ -307,6 +316,93 @@ def test_an_object_without_a_tag_is_invisible_to_a_camera_that_reads_tags():
     assert "does not recognise them" in both.message and both.where == [(5.0, 0.5)]
     other_class = plan({"skill": "inspect", "params": {"target": "shelf", "checks": ["absent:leak", "door closed"]}})
     assert check_plan(other_class, scene(objects=parcel)) == []
+
+
+# --- the ground --------------------------------------------------------------------------------------------------
+# A loading dock 45 cm high, reached from the west by a ramp 2 m wide, and a 10 cm curb to the north.
+GROUND = {
+    "extent": {"x_min": -3, "x_max": 11, "y_min": -6, "y_max": 6},
+    "ramps": [{"x": [3, 6], "y": [-1, 1], "from_m": 0.0, "to_m": 0.45, "along": "x"}],
+    "raised": [{"x": [6, 9], "y": [-1, 1], "height_m": 0.45}, {"x": [-2, 2], "y": [3, 5], "height_m": 0.10}],
+}
+ON_THE_GROUND = {
+    "dock": {"pose": {"x": 0, "y": 0}},
+    "top": {"pose": {"x": 7, "y": 0}},
+    "beside": {"pose": {"x": 4.5, "y": -3}},
+    "low_on_the_ramp": {"pose": {"x": 3.3, "y": 0}},
+    "below_it": {"pose": {"x": 3.3, "y": -3}},
+    "pavement": {"pose": {"x": 0, "y": 4}},
+}
+
+
+def ground() -> SceneFile:
+    return scene(locations=ON_THE_GROUND, terrain=GROUND)
+
+
+def edge(a: str, b: str, max_step_m: float):
+    yard = ground()
+    return first_step_on(yard, yard.locations[a].pose, yard.locations[b].pose, max_step_m)
+
+
+def test_the_built_ground_is_as_high_as_the_structure_over_a_point():
+    terrain = ground().terrain
+    assert [built_height(terrain, x, 0) for x in (0, 4.5, 7)] == pytest.approx([0.0, 0.225, 0.45])
+    assert built_height(terrain, 0, 4) == pytest.approx(0.10) and built_height(None, 0, 4) == 0.0
+    down = {**GROUND, "ramps": [{**GROUND["ramps"][0], "along": "-x"}]}
+    assert built_height(scene(terrain=down).terrain, 3.5, 0) == pytest.approx(0.375)  # it rises towards -x
+
+
+def test_a_leg_up_a_ramp_and_onto_its_dock_stays_on_the_ground():
+    assert edge("dock", "top", GO2.max_step_m) is None  # by the ramp's foot, and off its top at the dock's height
+    assert edge("top", "dock", G1.max_step_m) is None
+    flat = scene()
+    assert first_step_on(flat, flat.locations["dock"].pose, flat.locations["shelf"].pose, 0.0) is None  # no terrain
+
+
+def test_a_leg_off_the_side_of_a_dock_is_an_edge_too_high_for_any_robot():
+    (x, y), height = edge("top", "beside", GO2.max_step_m)
+    assert y == pytest.approx(-1.0) and 6 < x < 9 and height == pytest.approx(0.45)
+    assert edge("beside", "top", GO2.max_step_m) is not None  # up is no better than down
+
+
+def test_a_curb_is_an_edge_for_the_robot_that_cannot_take_it():
+    assert edge("dock", "pavement", GO2.max_step_m) is None  # 10 cm: what the Go2 takes
+    where, height = edge("dock", "pavement", G1.max_step_m)
+    assert where == pytest.approx((0.0, 3.0)) and height == pytest.approx(0.10)
+
+
+def test_the_side_of_a_ramp_counts_where_the_robots_sides_walk():
+    """The leg meets the ramp's side where it is 4.5 cm high; the robot's far side meets it 30 cm up the slope."""
+    assert edge("below_it", "low_on_the_ramp", 0.05) is not None
+    (x, y), height = edge("below_it", "low_on_the_ramp", 0.05)
+    assert (x, y) == pytest.approx((3.3 + CLEARANCE_M, -1.0)) and height == pytest.approx(0.09)
+    assert edge("below_it", "low_on_the_ramp", 0.10) is None
+
+
+def test_a_plan_whose_leg_leaves_the_dock_by_its_side_is_told_for_a_robot():
+    off = plan(
+        {"skill": "navigate", "params": {"to": "top"}},
+        {"skill": "navigate", "params": {"to": "beside"}},
+        {"skill": "navigate", "params": {"to": "pavement", "via": ["dock"]}},
+    )
+    assert check_plan(off, ground()) == []  # without a robot the ground is not judged
+    (warning,) = check_plan(off, ground(), GO2.max_step_m)
+    assert warning.code == "leg_crosses_step" and warning.where == [(7.0, 0.0), (4.5, -3.0)]
+    assert warning.message.startswith("step 1 (navigate): the leg from top to beside goes over an edge of the ground")
+    assert "45 cm high at (6.6, -1.0), the side of a ramp or of a raised area" in warning.message
+    assert warning.message.endswith("the robot's walking takes 10 cm: add a waypoint with via")
+    assert codes(check_plan(off, ground(), G1.max_step_m)) == ["leg_crosses_step"] * 2  # and the curb, for the G1
+
+
+def test_the_yard_patrol_is_on_ground_the_go2_walks_and_the_g1_does_not():
+    yard = load_scene(bundled_scenes()["yard_outdoor"])
+    patrol = load_plan(bundled_plans()["yard_patrol"])
+    assert check_plan(patrol, yard, GO2.max_step_m) == []
+    curb = check_plan(patrol, yard, G1.max_step_m)
+    assert codes(curb) == ["leg_crosses_step"] * 2 and all("10 cm high" in w.message for w in curb)  # up and down
+    track = load_scene(bundled_scenes()["test_track"])
+    (last,) = check_plan(load_plan(bundled_plans()["test_track"]), track, GO2.max_step_m)
+    assert "from end_step_10 to end_step_15 goes over an edge of the ground 15 cm high" in last.message
 
 
 # --- the samples -------------------------------------------------------------------------------------------------
