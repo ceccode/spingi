@@ -39,6 +39,7 @@ Every significant architectural decision is a file in this folder: `NNNN-title.m
 | [0033](0033-a-robot-held-low-has-fallen.md) | A robot held low for a second has fallen, even if it has not tipped over | Accepted | A2 |
 | [0034](0034-the-robot-takes-the-grounds-contact-softness.md) | The robot takes the ground's contact softness, on any MuJoCo from 3.3.6 | Accepted | A2 |
 | [0035](0035-an-alarm-interrupts-the-mission-in-progress.md) | An alarm becomes a mission that interrupts the one in progress, between two steps | Accepted | A2 |
+| [0036](0036-a-leg-knows-the-edges-of-the-ground.md) | A leg knows the edges of the ground, and a robot profile says the highest one its walking takes | Accepted | A2 |
 
 Proposed, to be accepted before the first robot (M4.1): 0013 (locomotion on the robot) and 0014 (where the runtime runs), written in M4.0, the prerequisites milestone that needs no robot. 0015 replaced the simulator half of 0013: the simulator can now walk the robots with learned policies on outdoor ground, while the robot itself will still walk with the vendor's controller. Q14 of the spec (perception on the real robot) is answered in simulation by 0016: `navigate` corrects its drifting pose with AprilTags at known places, read by `MarkerPerceiver`; the drift figures and the tag plan are to be checked with the first lab results. Multi-robot missions (a dog scouting for a humanoid) are out of scope for v0 and would need their own ADR after M4 (see 0012).
 

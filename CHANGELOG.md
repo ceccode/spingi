@@ -4,7 +4,7 @@ What changed for people who use Spingi, newest first. Decisions and their reason
 
 ## Unreleased
 
-An alarm becomes a mission that can interrupt the one in progress (ADR-0035).
+An alarm becomes a mission that can interrupt the one in progress (ADR-0035), and a leg knows the edges of the ground (ADR-0036).
 
 ### Added
 
@@ -12,11 +12,14 @@ An alarm becomes a mission that can interrupt the one in progress (ADR-0035).
 - **A timeline for a simulated shift.** `spingi shift <site> --events <timeline>` says what happens outside the robot: events written with their time, and events drawn from the shift's `--seed` (so many, in a window of every period, a value chosen from a list), so the same seed gives the same shift. Timelines are found like sites: a file, a name in `events/` of the working folder, or a sample. The shift keeps a copy as `events.yaml`.
 - **Interruption between two steps.** A mission of higher priority interrupts the running one between two steps, never inside one. Its episode ends as `aborted` with reason `preempted`, in the format of every episode. An interrupted mission of the schedule is not resumed; an interrupted mission that an event queued goes back in the queue and runs again from its start. The line of an interrupted mission reads `PREEMPTED`.
 - **What became of every event.** `shift.json` lists the events with their outcome (`answered`, `no_look`, `waiting`, `refused`, `unmatched`), when and where the robot looked, and the time from each event to the first look at its place: the first `inspect` that succeeds in its mission. The totals give the median, the 95th percentile and the largest, and count the missions `interrupted` and `refused`. `shift.jsonl` gains `event.received`, `event.unmatched`, `event.answered`, `mission.queued`, `mission.interrupted` and `mission.refused`.
-- Samples: the site `yard_alarms`, its timeline `yard_alarms` and the plans `yard_check_pump`, `yard_check_dock_b` and `yard_check_door`. `spingi shift yard_alarms --events yard_alarms --for 7h` is twenty alarms, one in each of the first twenty patrols of the yard. Gliding, all twenty are looked at in the right place, within two minutes at the 95th percentile (measured: 94 s over three seeds). Walking, no shift gets through them: the straight way home from the loading dock leaves the ramp by its side, and the Go2 falls there (30 seeds of 30); 23 of the 53 alarms received before that were looked at, within two and a half minutes at the 95th percentile (measured: 140 s).
+- Samples: the site `yard_alarms`, its timeline `yard_alarms` and the plans `yard_check_pump`, `yard_check_dock_b` and `yard_check_door`. `spingi shift yard_alarms --events yard_alarms --for 7h` is twenty alarms, one in each of the first twenty patrols of the yard. Gliding, all twenty are looked at in the right place, within two minutes at the 95th percentile (measured: 94 s over three seeds). Walking (`--mode physics`), 21 shifts of 30 get through them and 508 of the 519 alarms received are looked at, each in the right place, within 153 s at the 95th percentile. The other nine shifts end early with the Go2 stuck or down on ground it can walk: on its dock, by the curb, at the pump. None ends because of the way home (ADR-0036).
+- **A warning for a leg over an edge of the ground.** `spingi check --plan` and `validate_plan` warn about a `navigate` leg that goes over the side of a ramp or the edge of a raised area higher than the robot's walking takes (`leg_crosses_step`), on the leg's line or within 0.3 m of it. Each robot profile says how high, `max_step_m`: 10 cm for the Go2, 5 cm for the G1, as they walk in simulation. Slopes are not judged.
 - In the API: `run_shift(..., events=)` and `TimelineError`.
 
 ### Changed
 
+- **A transit goes over no edge of the ground its robot cannot walk.** The legs a shift generates clear the obstacles and now also the edges higher than the robot's walking takes: in the yard the way between the loading dock and the dock is by the foot of the ramp, no longer off the ramp's side. A site whose dock the robot can reach only over such an edge is refused, and a robot with no other way is `stranded`.
+- Plans that passed `spingi check` clean can have the new warning: `yard_patrol` for the G1 (the 10 cm curb, twice) and the 15 cm step of the test track for the Go2.
 - **Priority interrupts**, also between two missions of the schedule: a mission of higher priority no longer waits for the running one to end. No sample had two priorities.
 - In the shift report `failed` no longer counts the missions that were interrupted, and `ok` also needs no mission refused.
 - A mission stays in the queue until it starts: one that is due again while it waits for its charge is merged with the one waiting, and no longer runs a second time right after it.
