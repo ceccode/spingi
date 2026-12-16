@@ -5,7 +5,8 @@ tutorial tells people to look at, checked before a run is spent finding it out. 
 rules the runtime uses: the camera's view (`perception.view`), the landmarks `navigate` expects (`core.localization`).
 
 A plan is also checked for what the gliding base of the default simulation hides and a walking robot with a real
-camera meets: a time budget that only gliding keeps, an object the camera can recognise only by a tag it lacks.
+camera meets: a time budget that only gliding keeps, an object the camera can recognise only by a tag it lacks, a leg
+over an edge of the ground higher than the robot's walking takes (ADR-0036).
 
 A warning does not stop anything. A wall across the way is a mistake in most scenes and the point of `lab_blocked`.
 """
@@ -22,10 +23,11 @@ from spingi.core.localization import in_view
 from spingi.core.plan import TaskPlan, parse_ref
 from spingi.core.types import Landmark, Pose2D
 from spingi.perception.view import HEAD_CAMERA
-from spingi.scenes import SceneFile, SceneObstacle, ScenePose
+from spingi.scenes import SceneFile, SceneObstacle, ScenePose, SceneTerrain
 from spingi.skills.navigate import LANDMARK_HALF_FOV_RAD, TAG_READ_RANGE, NavigateParams, NavigateSkill
 
 CLEARANCE_M = 0.3  # half a walking robot's width and a little more: a leg nearer than this to a box touches it
+LEVEL_M = 0.001  # ground heights nearer than this are one level: a ramp meets the dock it leads to
 TOUCH_M = 0.15  # a place nearer than this to a box has the robot's body in it; stops stand 0.3 m from tables
 FENCE_MARGIN_M = 0.3  # a walking robot stops this far off its target on a bad day: nearer to the fence, it leaves it
 # A robot that walks takes longer than the distance over the speed it is asked for: it turns, starts and stops, and
@@ -39,6 +41,7 @@ WarningCode = Literal[
     "inside_obstacle",
     "near_obstacle",
     "leg_crosses_obstacle",
+    "leg_crosses_step",
     "object_inside_obstacle",
     "object_out_of_view",
     "stop_without_landmark",
@@ -67,9 +70,10 @@ def check_scene(scene: SceneFile) -> list[SceneWarning]:
     ]
 
 
-def check_plan(plan: TaskPlan, scene: SceneFile) -> list[SceneWarning]:
+def check_plan(plan: TaskPlan, scene: SceneFile, max_step_m: float | None = None) -> list[SceneWarning]:
     """What this plan would meet in this scene: legs that cross an obstacle, looks that have nothing in view, a
-    time budget that a walking robot may not keep, an object the camera has no tag to recognise.
+    time budget that a walking robot may not keep, an object the camera has no tag to recognise. With `max_step_m`,
+    the highest edge of the ground the robot's walking takes (`RobotProfile.max_step_m`), also legs over a higher one.
 
     The plan is taken as valid (`validate_plan`): a step that names an unknown location, or takes a parameter from
     an earlier step's evidence, is skipped here. The robot is followed from its start through every `navigate`.
@@ -91,6 +95,15 @@ def check_plan(plan: TaskPlan, scene: SceneFile) -> list[SceneWarning]:
                     leg = f"the leg from {at_name} to {name} crosses {_obstacle(*hit)}"
                     text = f"step {i} (navigate): {leg}: add a waypoint with via"
                     warnings.append(_warn("leg_crosses_obstacle", text, at, target))
+                edge = None if max_step_m is None else first_step_on(scene, at, target, max_step_m)
+                if edge is not None:
+                    (x, y), height = edge
+                    text = (
+                        f"step {i} (navigate): the leg from {at_name} to {name} goes over an edge of the ground "
+                        f"{height * 100:.0f} cm high at ({x:.1f}, {y:.1f}), the side of a ramp or of a raised area, "
+                        f"and the robot's walking takes {max_step_m * 100:.0f} cm: add a waypoint with via"
+                    )
+                    warnings.append(_warn("leg_crosses_step", text, at, target))
                 length += _dist(at, target.x, target.y)
                 at_name, at = name, target
             speed = _speed(scene, params)
@@ -371,6 +384,61 @@ def first_obstacle_on(
         if segment_hits_box((a.x, a.y), (b.x, b.y), _box(obstacle, 0.0 if ends_close else CLEARANCE_M)):
             return index, obstacle
     return None
+
+
+def built_height(terrain: SceneTerrain | None, x: float, y: float) -> float:
+    """The height of the built ground at a point: the highest raised area or ramp over it, 0 on open ground. The
+    structures the simulator builds (`sim_mujoco.terrain`), without the roughness of the surfaces."""
+    height = 0.0
+    if terrain is None:
+        return height
+    for area in terrain.raised:
+        if area.x[0] <= x <= area.x[1] and area.y[0] <= y <= area.y[1]:
+            height = max(height, area.height_m)
+    for ramp in terrain.ramps:
+        if ramp.x[0] <= x <= ramp.x[1] and ramp.y[0] <= y <= ramp.y[1]:
+            (low, high), at = (ramp.x, x) if ramp.along.endswith("x") else (ramp.y, y)
+            u = (at - low) / (high - low)
+            height = max(height, ramp.from_m + (ramp.to_m - ramp.from_m) * (1.0 - u if ramp.along[0] == "-" else u))
+    return height
+
+
+def first_step_on(
+    scene: SceneFile, a: ScenePose | Pose2D, b: ScenePose | Pose2D, max_step_m: float
+) -> tuple[Point, float] | None:
+    """The first edge of the built ground higher than `max_step_m` that a robot walking straight from `a` to `b`
+    would go over, as (where, how high): the side of a raised area, or of a ramp where it stands that high. None when
+    the leg stays on ground the robot walks. Also the test of the legs a shift may walk (`spingi.places`).
+
+    The leg is followed on its own line and on the two lines `CLEARANCE_M` either side of it, where the robot's
+    sides walk: a leg that enters a ramp close to its foot has one side of the robot off it higher up.
+    """
+    terrain = scene.terrain
+    length = math.hypot(b.x - a.x, b.y - a.y)
+    if terrain is None or length == 0:
+        return None
+    ux, uy = (b.x - a.x) / length, (b.y - a.y) / length
+    probe = LEVEL_M / 10  # either side of an edge: on a ramp at its steepest the ground changes as much, no more
+    found: list[tuple[float, int, Point, float]] = []  # by distance along the leg, its own line first
+    for line, side in enumerate((0.0, CLEARANCE_M, -CLEARANCE_M)):
+        x0, y0 = a.x - uy * side, a.y + ux * side
+        crossings = {
+            (edge - origin) / along
+            for area in (*terrain.raised, *terrain.ramps)
+            for along, origin, edges in ((ux, x0, area.x), (uy, y0, area.y))
+            if along != 0
+            for edge in edges
+        }
+        for d in sorted(d for d in crossings if 0 < d < length):
+            before = built_height(terrain, x0 + ux * (d - probe), y0 + uy * (d - probe))
+            after = built_height(terrain, x0 + ux * (d + probe), y0 + uy * (d + probe))
+            if abs(after - before) > max_step_m + LEVEL_M:
+                found.append((round(d, 6), line, (x0 + ux * d, y0 + uy * d), abs(after - before)))
+                break
+    if not found:
+        return None
+    _, _, where, height = min(found)
+    return where, height
 
 
 def segment_hits_box(p: Point, q: Point, box: tuple[float, float, float, float]) -> bool:

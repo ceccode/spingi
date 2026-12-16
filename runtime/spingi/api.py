@@ -330,7 +330,7 @@ def check_plan(
     except PlanError as exc:
         return PlanCheck(valid=False, errors=[str(exc)])
     errors = validate_plan(task, default_registry(), _profile(robot).capabilities, model.locations)
-    warnings = [] if errors else _plan_warnings(task, model)
+    warnings = [] if errors else _plan_warnings(task, model, _profile(robot).max_step_m)
     return PlanCheck(valid=not errors, errors=errors, warnings=warnings, plan_id=task.id, steps=len(task.steps))
 
 

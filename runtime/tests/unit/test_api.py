@@ -152,6 +152,8 @@ def test_check_plan_knows_the_robot_and_warns_about_the_scene():
     ]
     fine = api.check_plan("yard_patrol", "yard_outdoor", robot="go2")
     assert (fine.valid, fine.errors, fine.warnings, fine.steps) == (True, [], [], 9)
+    curb = api.check_plan("yard_patrol", "yard_outdoor", robot="g1")  # valid, and over a curb the G1 does not take
+    assert curb.valid and [w.code for w in curb.warnings] == ["leg_crosses_step"] * 2
     blocked = api.check_plan("tests/golden/plans/to_workstation.yaml", "lab_blocked")
     assert blocked.valid and [w.code for w in blocked.warnings] == ["leg_crosses_obstacle"]
 
