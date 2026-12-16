@@ -127,6 +127,19 @@ def test_stepping_back_or_aside_is_a_manoeuvre_even_when_fast():
     assert gait.active is walk
 
 
+def test_the_final_approach_asks_no_speed_the_policies_learned_to_stand_at():
+    """Both Go2 policies were trained with every linear command of 0.2 m/s or less set to zero: asked for less, they
+    sometimes stand a few centimeters short of the waypoint until the walk ends stuck (ADR-0037)."""
+    vx, vy, wz = follow(0, 0, 0, (0.08, 0, 0), 0.5, FollowState())  # 8 cm short, straight ahead
+    assert vx > 0.2 and (vy, wz) == (0, 0)
+    walk, slow = FakeController("walk"), FakeController("slow")
+    gait = GaitSwitch(walk, slow)
+    gait.active = slow
+    gait.wanted = np.array([vx, vy, wz])
+    gait.step(None, np.zeros(3))
+    assert gait.active is walk  # the walking policy carries the approach to its end
+
+
 def test_policy_json_files_are_complete():
     for folder in (f for f in POLICIES_DIR.iterdir() if f.is_dir()):
         raw = json.loads((folder / "policy.json").read_text())

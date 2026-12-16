@@ -252,7 +252,7 @@ class WalkingController:
 
 
 class GaitSwitch:
-    """Two policies on one robot: one walks, the other manoeuvres (turns on the spot, moves slowly into position).
+    """Two policies on one robot: one walks, the other manoeuvres (turns on the spot, steps aside or back to its place).
 
     The walking one drives when the robot is wanted to go faster than a manoeuvre and mostly forwards; the
     manoeuvring one otherwise, backwards and sideways included (HIMLoco stalls stepping back at an angle). They hand
@@ -329,7 +329,7 @@ class FollowGains:
     turn_first_rad: float = 0.6  # facing further off than this, turn on the spot before walking
     k_dist: float = 1.2  # forward speed per metre to go, near the end
     k_yaw: float = 1.5  # yaw rate per radian of heading error
-    v_min: float = 0.15  # slowest forward command that still makes the robot step
+    v_min: float = 0.25  # slowest linear command: the Go2's policies learned to stand on 0.2 m/s or less (ADR-0037)
     w_min: float = 0.3  # slowest turning command that still turns it
     lateral_within_m: float = 0.5  # sidestep only for the last half metre
 

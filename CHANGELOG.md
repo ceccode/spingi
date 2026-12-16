@@ -27,6 +27,7 @@ An alarm becomes a mission that can interrupt the one in progress (ADR-0035), an
 ### Fixed
 
 - **A walking Go2 no longer gets a foot caught in the ground.** With `--physics`, a hard step could sink a foot its whole radius into the ground's height field, where the simulator pinched it between two cells: the robot stood stuck or went down at the end of a walk, most often on its dock. The ground's contact is now twice as stiff (`solref` 0.01) and stops a foot within a physics step. Every walking run differs from before, since a contact number changed (ADR-0037).
+- **A walking Go2 no longer stops a few centimeters short of a waypoint.** The last stretch of a walk asked for 0.15 m/s, and both Go2 policies were trained to stand on any command of 0.2 m/s or less: about one walk in a hundred ended `stuck` 6 to 9 cm short and was walked again. The slowest command is now 0.25 m/s, for every robot, and the walking policy carries the approach to its end (ADR-0037).
 
 ## 0.5.0 (2026-12-14)
 
