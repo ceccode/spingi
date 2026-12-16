@@ -41,7 +41,25 @@
     },
     "SiteTrigger": {
       "additionalProperties": false,
+      "description": "What puts a mission in the queue: a schedule (`every`, `first`) or an event (`on`, `where`).",
+      "oneOf": [
+        {
+          "required": [
+            "every"
+          ]
+        },
+        {
+          "required": [
+            "on"
+          ]
+        }
+      ],
       "properties": {
+        "mission": {
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "title": "Mission",
+          "type": "string"
+        },
         "every": {
           "anyOf": [
             {
@@ -51,15 +69,14 @@
             {
               "pattern": "^\\s*(\\d+(?:\\.\\d+)?)\\s*(s|m|h)?\\s*$",
               "type": "string"
+            },
+            {
+              "type": "null"
             }
           ],
+          "default": null,
           "description": "how often the mission is due",
           "title": "Every"
-        },
-        "mission": {
-          "pattern": "^[A-Za-z0-9_-]{1,64}$",
-          "title": "Mission",
-          "type": "string"
         },
         "first": {
           "anyOf": [
@@ -73,12 +90,40 @@
             }
           ],
           "default": 0.0,
-          "description": "when it is first due, from the start of the shift",
+          "description": "with every: when it is first due, from the shift's start",
           "title": "First"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the name of the event that makes the mission due: alarm",
+          "title": "On"
+        },
+        "where": {
+          "description": "with on: what the event's data must hold, key by key",
+          "maxProperties": 16,
+          "patternProperties": {
+            "^[A-Za-z0-9_-]{1,64}$": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "title": "Where",
+          "type": "object"
         }
       },
       "required": [
-        "every",
         "mission"
       ],
       "title": "SiteTrigger",

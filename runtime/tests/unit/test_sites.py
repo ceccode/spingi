@@ -1,6 +1,7 @@
 """The site file: one strict schema, like a scene's; every mistake named in one line (ADR-0032)."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -50,11 +51,46 @@ def test_what_is_not_a_duration_is_refused(value):
         ({"battery": {"floor_pct": 5}}, "battery.floor_pct: Input should be greater than or equal to 10"),
         ({"dock": "the dock"}, "dock: String should match pattern"),
         ({"schedule": []}, "schedule: Extra inputs are not permitted"),
+        ({"triggers": [{"mission": "patrol"}]}, "triggers.0: a trigger has every (a schedule) or on (an event)"),
+        ({"triggers": [{"every": "15m", "on": "alarm", "mission": "patrol"}]}, "triggers.0: a trigger has every"),
+        ({"triggers": [{"on": "alarm", "first": "1m", "mission": "patrol"}]}, "triggers.0: first goes with every"),
+        ({"triggers": [{"every": "1m", "where": {"camera": "c"}, "mission": "patrol"}]}, "triggers.0: where goes"),
+        ({"triggers": [{"on": "fire alarm", "mission": "patrol"}]}, "triggers.0.on: String should match pattern"),
+        ({"triggers": [{"on": "alarm", "were": {}, "mission": "patrol"}]}, "triggers.0.were: Extra inputs"),
+        (
+            {"triggers": [{"on": "alarm", "where": {"camera": ["cam_east"]}, "mission": "patrol"}]},
+            "triggers.0.where.camera: a value of an event is text of at most 200 characters, a number, true or false",
+        ),
     ],
 )
 def test_every_mistake_is_named_in_one_line(change, line):
     errors = site_errors({**SITE, **change})
     assert any(e.startswith(line) or line in e for e in errors), errors
+
+
+def test_an_event_is_a_trigger_too_and_says_which_events_it_waits_for():
+    """ADR-0035: `on` names the event, `where` what its data must hold. A site may have no schedule at all."""
+    raw = {**SITE, "triggers": [{"on": "alarm", "where": {"camera": "cam_east", "zone": 2}, "mission": "patrol"}]}
+    (trigger,) = parse_site(raw).triggers
+    assert (trigger.on, trigger.where, trigger.every) == ("alarm", {"camera": "cam_east", "zone": 2}, None)
+    assert trigger.matches("alarm", {"camera": "cam_east", "zone": 2, "confidence": 0.9})  # more data is fine
+    assert not trigger.matches("alarm", {"camera": "cam_east"})  # a key of `where` is missing
+    assert not trigger.matches("alarm", {"camera": "cam_west", "zone": 2})
+    assert not trigger.matches("alarm", {"camera": "cam_east", "zone": True})  # true is not 2, nor 1
+    assert not trigger.matches("door_open", {"camera": "cam_east", "zone": 2})
+    (any_alarm,) = parse_site({**SITE, "triggers": [{"on": "alarm", "mission": "patrol"}]}).triggers
+    assert any_alarm.matches("alarm", {}) and any_alarm.matches("alarm", {"camera": "cam_west"})
+    (schedule,) = parse_site(SITE).triggers
+    assert not schedule.matches("alarm", {})
+
+
+def test_the_published_schema_says_a_trigger_is_a_schedule_or_an_event():
+    """docs/schemas/site.schema.json is generated from the model: regenerate it with `make schemas`."""
+    published = Path(__file__).resolve().parents[3] / "docs" / "schemas" / "site.schema.json"
+    assert json.loads(published.read_text(encoding="utf-8")) == json_schema(), "out of date: run `make schemas`"
+    trigger = json_schema()["$defs"]["SiteTrigger"]
+    assert trigger["oneOf"] == [{"required": ["every"]}, {"required": ["on"]}] and trigger["required"] == ["mission"]
+    assert set(trigger["properties"]) == {"mission", "every", "first", "on", "where"}
 
 
 def test_all_the_mistakes_at_once_and_a_file_that_is_not_a_site():
