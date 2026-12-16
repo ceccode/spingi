@@ -10,6 +10,7 @@ import pytest
 
 from spingi.adapters.sim_mujoco.locomotion import (
     POLICIES_DIR,
+    FollowGains,
     FollowState,
     GaitSwitch,
     MlpPolicy,
@@ -19,7 +20,7 @@ from spingi.adapters.sim_mujoco.locomotion import (
     load_policy,
     ramp,
 )
-from spingi.robots import PROFILES
+from spingi.robots import GO2, PROFILES
 
 
 def test_far_behind_turns_on_the_spot_first_then_walks_and_steers():
@@ -127,10 +128,11 @@ def test_stepping_back_or_aside_is_a_manoeuvre_even_when_fast():
     assert gait.active is walk
 
 
-def test_the_final_approach_asks_no_speed_the_policies_learned_to_stand_at():
+def test_the_go2s_final_approach_asks_no_speed_its_policies_learned_to_stand_at():
     """Both Go2 policies were trained with every linear command of 0.2 m/s or less set to zero: asked for less, they
     sometimes stand a few centimeters short of the waypoint until the walk ends stuck (ADR-0037)."""
-    vx, vy, wz = follow(0, 0, 0, (0.08, 0, 0), 0.5, FollowState())  # 8 cm short, straight ahead
+    gains = FollowGains(v_min=GO2.sim.min_speed_mps)
+    vx, vy, wz = follow(0, 0, 0, (0.08, 0, 0), 0.5, FollowState(), gains)  # 8 cm short, straight ahead
     assert vx > 0.2 and (vy, wz) == (0, 0)
     walk, slow = FakeController("walk"), FakeController("slow")
     gait = GaitSwitch(walk, slow)

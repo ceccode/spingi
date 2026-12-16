@@ -54,6 +54,18 @@ async def test_after_an_hour_standing_on_its_dock_the_walking_robot_walks_on(rob
     assert adapter.trajectory[0]["t"] == 0.0 and adapter.recording().sim_time_s < 30.0
 
 
+@pytest.mark.parametrize("robot, slowest", [("g1", 0.15), ("go2", 0.25)])
+async def test_a_walk_asks_for_no_linear_speed_under_its_robots(robot, slowest):
+    """The Go2's policies learned to stand on 0.2 m/s or less, so its approach ends at 0.25 m/s; the G1 arrives
+    nearer its waypoint at 0.15 m/s (ADR-0037)."""
+    adapter = SimAdapter(LAB, robot=robot, locomotion="physics")
+    asked, clip = [], adapter.walker.clip_command
+    adapter.walker.clip_command = lambda vx, vy, wz: asked.append(float(np.hypot(vx, vy))) or clip(vx, vy, wz)
+    await adapter.walk_to(Pose2D(x=1.0, y=0.0, yaw=0.0), max_speed=0.5)
+    adapter.close()
+    assert adapter.blocked_by is None and min(v for v in asked if v > 0) == pytest.approx(slowest)
+
+
 async def test_the_go2_turns_on_the_spot_with_its_manoeuvring_policy():
     adapter = SimAdapter(LAB, robot="go2", locomotion="physics")
     await adapter.walk_to(Pose2D(x=0.0, y=0.0, yaw=3.0), max_speed=0.5)

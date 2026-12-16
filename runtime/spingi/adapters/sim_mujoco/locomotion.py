@@ -329,7 +329,7 @@ class FollowGains:
     turn_first_rad: float = 0.6  # facing further off than this, turn on the spot before walking
     k_dist: float = 1.2  # forward speed per metre to go, near the end
     k_yaw: float = 1.5  # yaw rate per radian of heading error
-    v_min: float = 0.25  # slowest linear command: the Go2's policies learned to stand on 0.2 m/s or less (ADR-0037)
+    v_min: float = 0.15  # slowest linear command that still makes the robot step; a profile says its own (ADR-0037)
     w_min: float = 0.3  # slowest turning command that still turns it
     lateral_within_m: float = 0.5  # sidestep only for the last half metre
 
