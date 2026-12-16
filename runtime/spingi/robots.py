@@ -58,6 +58,9 @@ class RobotProfile(BaseModel):
     kind: RobotKind
     capabilities: frozenset[Capability]
     sim: SimModel
+    # The highest edge of the ground its walking takes, up or down: a curb, the side of a ramp, a loading dock. What
+    # its walking policy takes in simulation, not the vendor's figure; a leg over a higher one is not walked (ADR-0036).
+    max_step_m: float
     battery: Battery = Battery()
 
     def has(self, capability: Capability) -> bool:
@@ -79,6 +82,7 @@ G1 = RobotProfile(
         hand_height_m=0.95,
         policy="g1_mjlab_velocity",
     ),
+    max_step_m=0.05,  # trained on flat ground: it falls on any step of 6 cm or more (ADR-0015)
 )
 
 GO2 = RobotProfile(
@@ -95,6 +99,7 @@ GO2 = RobotProfile(
         policy="go2_himloco",
         maneuver_policy="go2_robot_lab",
     ),
+    max_step_m=0.10,  # the yard's curb and the track's first step; the 15 cm one stops it most times (ADR-0034)
 )
 
 PROFILES: dict[str, RobotProfile] = {G1.alias: G1, GO2.alias: GO2}

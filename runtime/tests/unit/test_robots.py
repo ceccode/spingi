@@ -17,6 +17,11 @@ def test_the_go2_is_a_quadruped_without_an_arm():
     assert GO2.sim.hand_forward_m is None and GO2.sim.hand_height_m is None
 
 
+def test_a_profile_says_the_highest_edge_of_the_ground_its_walking_takes():
+    assert GO2.max_step_m == 0.10  # the 10 cm curb of the yard, and no more
+    assert 0 < G1.max_step_m < 0.06  # it falls on any step of 6 cm or more (ADR-0015)
+
+
 def test_profiles_are_found_by_alias_and_by_episode_name():
     for profile in PROFILES.values():
         assert get_profile(profile.alias) is profile
