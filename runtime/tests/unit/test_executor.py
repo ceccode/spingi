@@ -219,6 +219,45 @@ async def test_run_deadline_stops_between_steps(make_executor):
     assert result.status == "deadline" and result.steps_completed <= 1
 
 
+async def test_a_reason_to_stop_between_steps_ends_the_run_there_as_aborted(make_executor):
+    """The third reason a run ends before a step (ADR-0035): whoever runs it says so. The step in progress is never
+    cut: the run ends after it, with the world as the steps done left it."""
+    answers = iter([None, "preempted"])
+    executor, adapter, log = make_executor(stop_between_steps=lambda: next(answers))
+    result = await executor.run(three_step_plan(), world())
+    assert (result.status, result.reason, result.steps_completed) == ("aborted", "preempted", 1)
+    assert result.final_state.robot.pose == Pose2D(x=0, y=2, yaw=1.57)  # at shelf_A: the first step was kept
+    assert log.count("step.start") == 1 and log.count("say") == 0
+    assert log.last.kind == "run.end" and log.last.data["reason"] == "preempted" and adapter.stop_called >= 1
+
+
+async def test_the_question_is_asked_once_before_every_step_and_not_between_the_tries_of_one(make_executor):
+    class ShortOfTarget(FakeAdapter):
+        async def get_pose(self):
+            return Pose2D(x=self.pose.x, y=self.pose.y - 1.0, yaw=self.pose.yaw)
+
+    asked: list[int] = []
+    executor, adapter, log = make_executor(stop_between_steps=lambda: asked.append(log.count("step.start")))
+    assert (await executor.run(three_step_plan(), world())).ok
+    assert asked == [0, 1, 2]
+
+    asked.clear()
+    executor, adapter, log = make_executor(
+        adapter=ShortOfTarget(), stop_between_steps=lambda: asked.append(log.count("skill.start"))
+    )
+    retried = Step(skill="navigate", params={"to": "shelf_A"}, on_failure={"retry": 2, "then": "abort"})
+    result = await executor.run(TaskPlan(id="p", steps=[retried]), world())
+    assert result.status == "aborted" and log.count("skill.start") == 3 and asked == [0]
+
+
+async def test_an_estop_or_a_spent_budget_come_before_the_reason_to_stop(make_executor):
+    adapter = FakeAdapter()
+    await adapter.estop()
+    executor, adapter, log = make_executor(adapter=adapter, stop_between_steps=lambda: "preempted")
+    result = await executor.run(three_step_plan(), world())
+    assert (result.status, result.reason) == ("estop", "robot e-stopped")
+
+
 @pytest.mark.parametrize("n", range(3))
 async def test_runs_are_deterministic_on_fake_adapter(make_executor, n):
     executor, adapter, log = make_executor()

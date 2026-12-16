@@ -13,6 +13,7 @@ import contextlib
 import signal
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -190,10 +191,12 @@ async def run_plan(
     human: HumanGateway,
     log: EventLog,
     stop_button: bool = True,
+    stop_between_steps: Callable[[], str | None] | None = None,
 ) -> tuple[str, int, WorldState]:
     """Runs one plan on an open robot and leaves it open: the safety monitor is armed before the first motion
     command, and the robot is stopped if the run did not succeed. Returns the status, the steps completed and the
-    world as the run left it (as it began, if the run did not end by itself)."""
+    world as the run left it (as it began, if the run did not end by itself). `stop_between_steps` is asked before
+    every step: a reason ends the run there as aborted, with the world as the steps done left it."""
     adapter = robot.adapter
     executor = Executor(
         registry=default_registry(),
@@ -203,6 +206,7 @@ async def run_plan(
         log=log,
         clock=adapter.clock.now,
         deadline_clock=adapter.clock,
+        stop_between_steps=stop_between_steps,
     )
     monitor = SafetyMonitor(adapter, log, load_safety_limits(cfg.scene), period_s=MONITOR_PERIOD_S)
     await monitor.start()  # armed (speed cap, heartbeat) before the first motion command can be issued
