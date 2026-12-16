@@ -13,7 +13,8 @@ from spingi.core.human import ScriptedHuman
 from spingi.core.plan import Step
 from spingi.core.types import Location, ObjectRef, Pose2D, Pose3D, RobotState, WorldState
 from spingi.perception.fake import FakePerceiver
-from spingi.scene_check import first_obstacle_on
+from spingi.places import clear
+from spingi.robots import get_profile
 from spingi.scenes import ScenePose, load_scene
 from spingi.skills import default_registry
 
@@ -40,9 +41,11 @@ def red_box(with_pose: bool = True) -> ObjectRef:
     return ObjectRef(id="red_box_01", cls="red_box", marker_id=7, pose=Pose3D(x=0, y=2.4, z=0.9) if with_pose else None)
 
 
-def transit_legs_through_obstacles(report) -> list[str]:
-    """The straight legs of a shift's transits that touch an obstacle, read from what each transit episode holds:
-    where the robot stood when it began, the places its one navigate step goes through, the scene's copy."""
+def transit_legs_not_to_walk(report) -> list[str]:
+    """The straight legs of a shift's transits that touch an obstacle or go over an edge of the ground the shift's
+    robot does not take, read from what each transit episode holds: where the robot stood when it began, the places
+    its one navigate step goes through, the scene's copy."""
+    max_step_m = get_profile(report.robot).max_step_m
     crossed = []
     for episode in (e for e in report.episodes if e.kind == "transit"):
         folder = Path(episode.episode_dir)
@@ -52,7 +55,7 @@ def transit_legs_through_obstacles(report) -> list[str]:
         at = ScenePose(x=robot["x"], y=robot["y"])
         for name in [*params["via"], params["to"]]:
             to = scene.locations[name].pose
-            if first_obstacle_on(scene, at, to) is not None:
+            if not clear(scene, at, to, max_step_m):
                 crossed.append(f"{episode.run_id}: ({at.x:g}, {at.y:g}) to {name}")
             at = to
     return crossed

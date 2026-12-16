@@ -12,7 +12,8 @@ other goes back in the queue, from its start.
 
 Every mission begins where plans are written to begin, at the location the robot starts at: a robot that is
 elsewhere is first brought there by a transit, a plan with one `navigate` over straight legs that clear the
-obstacles (`spingi.places`), validated and recorded like any other. A mission starts only if the battery, less what
+obstacles and go over no edge of the ground higher than the robot's walking takes (`spingi.places`, ADR-0036),
+validated and recorded like any other. A mission starts only if the battery, less what
 the mission and the walk back to the dock are expected to take, stays above the site's floor; otherwise the robot
 charges first. The time is the robot's: simulated time in simulation, so eight hours pass in minutes.
 
@@ -43,6 +44,7 @@ from spingi import assets
 from spingi.core.events import Event, EventLog
 from spingi.core.human import ScriptedHuman
 from spingi.core.plan import PlanError, Step, TaskPlan, load_plan, validate_plan
+from spingi.core.types import Pose2D
 from spingi.metrics import percentile
 from spingi.places import at_location, length, start_location, way
 from spingi.robots import get_profile
@@ -161,8 +163,8 @@ def _read_site(site: Path | str | SiteFile, root: Path | str | None) -> _Site:
         errors.append(f"dock: no location '{site.dock}' in the scene")
     back_m = 0.0
     if start is not None and dock in scene.locations and dock != start:
-        there = way(scene, scene.locations[start].pose, dock)
-        home = way(scene, scene.locations[dock].pose, start)
+        there = way(scene, scene.locations[start].pose, dock, profile.max_step_m)
+        home = way(scene, scene.locations[dock].pose, start, profile.max_step_m)
         if there is None or home is None:
             errors.append(f"dock: no way between '{start}', where missions begin, and the dock '{dock}'")
         else:
@@ -604,7 +606,7 @@ class _Shift:
         need = self.site.need_pct[name] + self.site.back_pct
         # after an interruption the robot stands anywhere: the walk to where missions begin is what it is from there
         pose = await self.robot.adapter.get_pose()
-        to_start = length(self.site.scene, pose, way(self.site.scene, pose, self.site.start) or []) * self.drain
+        to_start = length(self.site.scene, pose, self._way(pose, self.site.start) or []) * self.drain
         battery = await self.robot.adapter.get_battery()
         if battery - need - to_start >= floor:
             return
@@ -634,9 +636,12 @@ class _Shift:
         pose = await self.robot.adapter.get_pose()
         if at_location(self.site.scene, pose) == place:
             return True
-        names = way(self.site.scene, pose, place)
+        names = self._way(pose, place)
         if names is None:
-            self.stranded = f"no way to '{place}' from where the robot stands, over straight legs clear of obstacles"
+            self.stranded = (
+                f"no way to '{place}' from where the robot stands, over straight legs clear of obstacles and of edges "
+                "of the ground its walking does not take"
+            )
             self.log.emit("transit.refused", to=place, reason=self.stranded)
             return False
         speed = min(NavigateParams.model_fields["max_speed"].default, self.site.scene.safety.max_speed or 99.0)
@@ -660,6 +665,10 @@ class _Shift:
         if at_location(self.site.scene, await self.robot.adapter.get_pose()) != place:
             self.stranded = f"the transit to '{place}' ended {transit.status} away from it: {transit.reason}"
         return True
+
+    def _way(self, pose: Pose2D, place: str) -> list[str] | None:
+        """The places to walk through to `place`, over legs this robot can walk (`places.way`)."""
+        return way(self.site.scene, pose, place, self.robot.profile.max_step_m)
 
     async def _wait(self, seconds: float) -> None:
         """Waits, charging if on the dock, with a safety monitor watching on the shift's log."""
