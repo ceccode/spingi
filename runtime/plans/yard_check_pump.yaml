@@ -1,0 +1,16 @@
+# Check the pump (level L1, outdoors): to the pump station by the dirt track, a look at the gauge, back to the dock.
+# What the yard_alarms site runs when the pump camera raises an alarm. For the Go2 on sim/scenes/yard_outdoor.yaml.
+id: yard_check_pump
+description: "Alarm at the pump station: go and look at the gauge, come back to the dock"
+deadline_s: 300
+steps:
+  - skill: navigate
+    params: { to: pump_A, via: [yard_gate, track_mid], max_speed: 0.8 }
+    deadline_s: 120
+    on_failure: { retry: 1, then: needs_human }
+  - skill: inspect
+    params: { target: pump_A, checks: ["present:gauge"] }
+  - skill: navigate
+    params: { to: dock, via: [track_mid, yard_gate], max_speed: 0.8 }
+    deadline_s: 120
+    on_failure: { retry: 1, then: needs_human }

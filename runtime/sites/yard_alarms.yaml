@@ -1,0 +1,18 @@
+# Yard alarms: the Go2 patrols the yard every 20 minutes and leaves its patrol to look when a camera raises an alarm.
+# For `spingi shift yard_alarms --events yard_alarms --for 7h`: three fixed cameras on sim/scenes/yard_outdoor.yaml,
+# one check plan each, more urgent than the patrol. Every 20 minutes and not 15: with an alarm in every patrol, what
+# the dock gives back in a quarter of an hour does not carry a patrol and a check.
+scene: yard_outdoor
+robot: go2
+dock: dock
+missions:
+  patrol:       { plan: yard_patrol, priority: 1 }
+  check_pump:   { plan: yard_check_pump, priority: 5 }
+  check_dock_b: { plan: yard_check_dock_b, priority: 5 }
+  check_door:   { plan: yard_check_door, priority: 5 }
+triggers:
+  - { every: 20m, mission: patrol }
+  - { on: alarm, where: { camera: cam_pump }, mission: check_pump }
+  - { on: alarm, where: { camera: cam_dock_b }, mission: check_dock_b }
+  - { on: alarm, where: { camera: cam_door }, mission: check_door }
+battery: { floor_pct: 20 }

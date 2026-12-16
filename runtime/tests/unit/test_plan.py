@@ -14,6 +14,9 @@ PLAN_SCENES = {
     "demo_material_runner": "warehouse_small",
     "test_track": "test_track",
     "yard_patrol": "yard_outdoor",
+    "yard_check_pump": "yard_outdoor",
+    "yard_check_dock_b": "yard_outdoor",
+    "yard_check_door": "yard_outdoor",
 }
 
 
