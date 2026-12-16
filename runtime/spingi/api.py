@@ -56,6 +56,7 @@ from spingi.sites import SiteError, seconds
 from spingi.sites import json_schema as site_schema
 from spingi.skills import default_registry
 from spingi.skills import summary as _skill_summary
+from spingi.timeline import TimelineError
 
 __all__ = [
     "DEFAULT_ROBOT",
@@ -82,6 +83,7 @@ __all__ = [
     "SkillSummary",
     "StepSummary",
     "TaskPlan",
+    "TimelineError",
     "UnknownSample",
     "abench",
     "arun",
@@ -492,12 +494,17 @@ async def arun_shift(
     runs_dir: Path | str | None = None,
     root: Path | str | None = None,
     on_event: Callable[[Event], None] | None = None,
+    events: Path | str | None = None,
 ) -> ShiftReport:
-    """One robot serves the site's schedule for `duration` of robot time (seconds, or `90m`, `8h`): every mission a
-    validated plan with its own episode, the robot back on its dock to charge in between. A site that cannot run
-    raises `SiteError` before a robot is opened. The report and the episodes go to `runs/<shift id>/`. `on_event` is
-    called with each event of the shift (a mission due, started, ended; a charge). Cancelling the task stops the robot
-    and still writes the report."""
+    """One robot serves the site's triggers for `duration` of robot time (seconds, or `90m`, `8h`): every mission a
+    validated plan with its own episode, the robot back on its dock to charge in between. `events` is a timeline of
+    what happens outside the robot during the shift (a file, a name of the working folder's `events/`, or a sample;
+    ADR-0035): an event a trigger waits for becomes a mission, and one of higher priority interrupts the mission in
+    progress between two steps. The times a timeline draws come from `seed`. A site that cannot run raises
+    `SiteError`, a file that is not a timeline `TimelineError`, before a robot is opened. The report and the
+    episodes go to `runs/<shift id>/`. `on_event` is called with each line of the shift's log (a mission due,
+    started, interrupted, ended; an event received; a charge). Cancelling the task stops the robot and still writes
+    the report."""
     return await _run_shift(
         site,
         seconds(duration),
@@ -508,6 +515,7 @@ async def arun_shift(
         root=root,
         zip_episodes=zip_episodes,
         on_event=on_event,
+        events=events,
     )
 
 

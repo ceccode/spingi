@@ -13,7 +13,7 @@
   spingi plans [--show NAME]
   spingi check <scene.yaml> [--plan plan.yaml] [--robot R] [--strict]
   spingi map <scene.yaml> [--plan plan.yaml] [--out map.png]
-  spingi shift <site.yaml> [--for 8h] [--mode fake|kinematic|physics|realistic] [--check] [--json] ...
+  spingi shift <site.yaml> [--for 8h] [--events FILE] [--mode fake|kinematic|physics|realistic] [--check] ...
   spingi sites [--show NAME]
   spingi mcp [--root DIR] [--runs-dir DIR]                             (needs the mcp extra)
   spingi --version
@@ -33,7 +33,15 @@ import sys
 from pathlib import Path
 
 from spingi import __version__, api
-from spingi.assets import DEFAULT_SCENE, PLANS_DIR, UnknownSample, resolve_plan, resolve_scene, resolve_site
+from spingi.assets import (
+    DEFAULT_SCENE,
+    PLANS_DIR,
+    UnknownSample,
+    resolve_plan,
+    resolve_scene,
+    resolve_site,
+    resolve_timeline,
+)
 from spingi.core.events import EventLog
 from spingi.core.human import ScriptedHuman
 from spingi.core.plan import PlanError, load_plan
@@ -189,7 +197,13 @@ def _parser() -> argparse.ArgumentParser:
     shift.add_argument("site", type=_site_ref, help="a site file, or the name of a sample (spingi sites)")
     shift.add_argument("--for", dest="duration", default="8h", help="how long missions may start: 90m, 8h, 3600")
     shift.add_argument("--mode", choices=list(MODES), default="kinematic", help="how close to the real robot")
-    shift.add_argument("--seed", type=int, default=0)
+    shift.add_argument(
+        "--events",
+        type=_timeline_ref,
+        help="a timeline of what happens outside the robot, alarms, for the triggers that wait for them (ADR-0035): "
+        "a file, or a name of events/ or of the samples",
+    )
+    shift.add_argument("--seed", type=int, default=0, help="for a walking robot, and for the times a timeline draws")
     shift.add_argument(
         "--on-failure", choices=["abort", "skip", "retry"], default="abort", help="answer to operator requests"
     )
@@ -221,6 +235,10 @@ def _scene_ref(value: str) -> Path:
 
 def _site_ref(value: str) -> Path:
     return _sample_or_file(resolve_site, value)
+
+
+def _timeline_ref(value: str) -> Path:
+    return _sample_or_file(resolve_timeline, value)
 
 
 def _sample_or_file(resolve, value: str) -> Path:
@@ -453,8 +471,9 @@ def _check(args) -> int:
 
 async def _shift(args) -> int:
     """`spingi shift`: one line per mission and transit as they end, then the summary; or the check, or JSON."""
-    from spingi.shift import run_shift
+    from spingi.shift import PREEMPTED, run_shift
     from spingi.sites import SiteError, seconds
+    from spingi.timeline import TimelineError
 
     if args.check:
         check = api.check_site(args.site)
@@ -471,11 +490,15 @@ async def _shift(args) -> int:
         raise SystemExit("spingi shift: --for a shift lasts a positive time")
 
     def say(event) -> None:
+        d = event.data
         if event.kind == "mission.end" and not args.quiet:
-            d = event.data
             what = d["mission"] if d["episode"] == "mission" else f"to {d['mission']}"
-            print(f"[{_clock(d['sim_t'])}] {d['episode']:<7} {what:<16} {d['status'].upper():<8} "
+            status = PREEMPTED if d["reason"] == PREEMPTED else d["status"]
+            print(f"[{_clock(d['sim_t'])}] {d['episode']:<7} {what:<16} {status.upper():<8} "
                   f"battery {d['battery_pct']:.0f} %  {d['run']}", flush=True)  # fmt: skip
+        elif event.kind == "event.received" and not args.quiet:
+            data = " ".join(f"{key}={value}" for key, value in d["data"].items())
+            print(f"[{_clock(d['at_s'])}] event   {d['name']:<16} {data}", flush=True)
 
     try:
         report = await run_shift(
@@ -488,20 +511,30 @@ async def _shift(args) -> int:
             zip_episodes=args.zip,
             on_event=None if args.json else say,
             stop_button=True,
+            events=args.events,
         )
-    except SiteError as exc:
+    except (SiteError, TimelineError) as exc:
+        status = "invalid_site" if isinstance(exc, SiteError) else "invalid_events"
         if args.json:
-            print(json.dumps({"ok": False, "status": "invalid_site", "errors": exc.errors}, indent=2))
+            print(json.dumps({"ok": False, "status": status, "errors": exc.errors}, indent=2))
         else:
-            print(f"INVALID_SITE · {'; '.join(exc.errors)}")
+            print(f"{status.upper()} · {'; '.join(exc.errors)}")
         return 1
     if args.json:
         print(report.model_dump_json(indent=2))
         return 0 if report.ok else 1
-    missions = report.started + report.not_started
+    missions = report.started + report.not_started + report.refused
+    looked = ""
+    if report.events:
+        looked = f" · {report.answered}/{len(report.events)} events looked at"
+        if report.answered:
+            looked += f": median {report.to_look_median_s:.0f} s, p95 {report.to_look_p95_s:.0f} s"
     print(
         f"\n{report.status.upper()} · {report.succeeded}/{missions} missions succeeded"
+        f"{f' · {report.interrupted} interrupted' if report.interrupted else ''}"
+        f"{f' · {report.refused} refused' if report.refused else ''}"
         f"{f' · {report.not_started} not started' if report.not_started else ''}"
+        f"{looked}"
         f" · {report.transits} transits · late at most {report.late_max_s:.0f} s"
         f" · battery at least {report.battery_min_pct:.0f} % (floor {report.floor_pct:g} %)"
         f" · {report.walked_m:.0f} m walked · {_clock(report.ended_s)} simulated in {report.wall_time_s:.0f} s"

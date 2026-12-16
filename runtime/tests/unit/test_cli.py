@@ -216,6 +216,31 @@ def test_shift_json_is_the_report_and_an_invalid_site_is_refused_before_a_robot_
         main(["shift", "yard_shift", "--for", "0"])
 
 
+def test_shift_takes_a_timeline_of_events_and_says_what_became_of_them(tmp_path, capsys):
+    """ADR-0035. The sample site waits for no event: the alarm is received, recorded and left."""
+    events = tmp_path / "night.yaml"
+    events.write_text("events:\n  - { at: 5m, name: alarm, data: { camera: cam_gate } }\n")
+    args = ["shift", "yard_shift", "--for", "20m", "--mode", "fake", "--runs-dir", str(tmp_path / "runs")]
+    assert main([*args, "--events", str(events)]) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert "[0:05:00] event   alarm            camera=cam_gate" in lines
+    assert lines[-2].startswith("COMPLETED · 2/2 missions succeeded · 0/1 events looked at · 0 transits")
+    assert main([*args, "--events", str(events), "--json"]) == 0
+    report = api.ShiftReport.model_validate_json(capsys.readouterr().out)
+    assert [(e.at_s, e.outcome) for e in report.events] == [(300.0, "unmatched")]
+
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("events: [{ at: soon, name: alarm }]\n")
+    runs = tmp_path / "none"
+    assert main(["shift", "yard_shift", "--runs-dir", str(runs), "--events", str(bad)]) == 1
+    assert capsys.readouterr().out.startswith("INVALID_EVENTS · events.0.at: 'soon' is not a duration")
+    assert main(["shift", "yard_shift", "--runs-dir", str(runs), "--events", str(bad), "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "invalid_events" and not runs.exists()
+    with pytest.raises(SystemExit):
+        main(["shift", "yard_shift", "--events", "no_such_timeline"])
+    assert "no timeline 'no_such_timeline'" in capsys.readouterr().err
+
+
 def test_scenes_and_plans_list_the_samples_and_print_one(capsys):
     assert main(["scenes"]) == 0
     listed = dict(line.split(maxsplit=1) for line in capsys.readouterr().out.splitlines())
