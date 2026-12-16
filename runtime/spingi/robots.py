@@ -30,6 +30,7 @@ class SimModel(BaseModel):
     hand_height_m: float | None = None
     policy: str | None = None  # walking policy under sim/policies, for physics locomotion (ADR-0015)
     maneuver_policy: str | None = None  # a second policy for turning on the spot and slow moves, if the first cannot
+    min_speed_mps: float = 0.15  # the slowest linear speed a walk asks the policies for, at the end of an approach
 
     @property
     def path(self) -> Path:
@@ -98,8 +99,9 @@ GO2 = RobotProfile(
         base_z=0.27,  # base height in the "home" keyframe of the menagerie model
         policy="go2_himloco",
         maneuver_policy="go2_robot_lab",
+        min_speed_mps=0.25,  # both policies learned to stand on 0.2 m/s or less (ADR-0037)
     ),
-    max_step_m=0.10,  # the yard's curb and the track's first step; the 15 cm one stops it half the times (ADR-0037)
+    max_step_m=0.10,  # the yard's curb and the track's first step; the 15 cm one stops it two times in five (ADR-0037)
 )
 
 PROFILES: dict[str, RobotProfile] = {G1.alias: G1, GO2.alias: GO2}

@@ -278,7 +278,7 @@ class SimAdapter:
     async def _walk_physics(self, pose: Pose2D, speed: float) -> None:
         """Closed loop on the robot's pose estimate, as on the real robot: velocity commands to the walking controller
         until the robot believes it is there, an obstacle holds it, it stops making progress, or it falls."""
-        state, gains = FollowState(), FollowGains()
+        state, gains = FollowState(), FollowGains(v_min=self.profile.sim.min_speed_mps)
         target = (pose.x, pose.y, pose.yaw)
         best, best_t, arrived = math.inf, self.sim_time_s, False
         touching = 0
