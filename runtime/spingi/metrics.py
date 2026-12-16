@@ -151,12 +151,12 @@ def summarize(
         falls=sum(r.fell for r in runs),
         safety_violations=sum(r.safety_violations for r in runs),
         sim_time_p50_s=round(statistics.median(times), 2) if times else None,
-        sim_time_p95_s=round(_percentile(times, 0.95), 2) if times else None,
+        sim_time_p95_s=round(percentile(times, 0.95), 2) if times else None,
         relocalizations_per_run=round(sum(r.relocalizations for r in runs) / n, 2),
         landmarks_missed_per_run=round(sum(r.landmarks_missed for r in runs) / n, 2),
         anomalies_per_run=round(sum(r.anomalies for r in runs) / n, 3),
         pose_error_p50_m=round(statistics.median(pose_errors), 3) if pose_errors else None,
-        pose_error_p95_m=round(_percentile(pose_errors, 0.95), 3) if pose_errors else None,
+        pose_error_p95_m=round(percentile(pose_errors, 0.95), 3) if pose_errors else None,
         failures=failures,
         gate=gate,
     )
@@ -172,7 +172,8 @@ def summarize(
     return BenchReport(**report, checks=checks, passed=all(checks.values()))
 
 
-def _percentile(sorted_values: list[float], q: float) -> float:
+def percentile(sorted_values: list[float], q: float) -> float:
+    """The `q` quantile of values already sorted, between the two nearest of them. One p95 for a bench and a shift."""
     if len(sorted_values) == 1:
         return sorted_values[0]
     pos = q * (len(sorted_values) - 1)

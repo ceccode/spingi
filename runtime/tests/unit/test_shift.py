@@ -12,6 +12,7 @@ from spingi.adapters.fake import FakeAdapter
 from spingi.core.events import EventLog
 from spingi.shift import ENERGY_MARGIN, check_site, run_shift
 from spingi.sites import SiteError
+from spingi.timeline import TimelineError, parse_timeline
 
 SCENE = {
     "robot": {"pose": {"x": 0, "y": 0, "yaw": 0}},
@@ -266,3 +267,305 @@ async def test_a_shift_lasts_a_positive_time_in_a_known_mode(work):
         await run_shift(site(work), 0, mode="fake", runs_dir=work / "runs", root=work)
     with pytest.raises(ValueError, match="unknown mode 'warp'"):
         await run_shift(site(work), 60, mode="warp", runs_dir=work / "runs", root=work)
+
+
+# --- events: an alarm becomes a mission that can interrupt the one in progress (ADR-0035) ------------------------
+# The fake walks 0.5 m/s. `walk` is a patrol of four legs that end 20, 60, 100 and 120 s after its start; `look_gate`
+# reaches the gate after 20 s, looks and comes back; `look_far` reaches `far` after 60 s.
+ALARM_PLANS = {
+    "walk": [{"skill": "navigate", "params": {"to": place}} for place in ("gate", "far", "gate", "base")],
+    "look_gate": [
+        {"skill": "navigate", "params": {"to": "gate"}},
+        {"skill": "inspect", "params": {"target": "gate"}},
+        {"skill": "navigate", "params": {"to": "base"}},
+    ],
+    "look_far": [
+        {"skill": "navigate", "params": {"to": "far"}},
+        {"skill": "inspect", "params": {"target": "far"}},
+        {"skill": "navigate", "params": {"to": "base"}},
+    ],
+}
+ALARM_MISSIONS = {
+    "patrol": {"plan": "walk", "priority": 1},
+    "check_gate": {"plan": "look_gate", "priority": 5},
+    "check_far": {"plan": "look_far", "priority": 5},
+}
+ALARM_TRIGGERS = [
+    {"every": "10m", "mission": "patrol"},
+    {"on": "alarm", "where": {"camera": "cam_gate"}, "mission": "check_gate"},
+    {"on": "alarm", "where": {"camera": "cam_far"}, "mission": "check_far"},
+]
+
+
+def alarm(at: float, camera: str) -> dict:
+    return {"at": at, "name": "alarm", "data": {"camera": camera}}
+
+
+def alarm_site(work: Path, missions: dict | None = None, triggers: list | None = None, **site_keys) -> Path:
+    for name, steps in ALARM_PLANS.items():
+        plan = {"id": name, "steps": [{**s, "deadline_s": 600} for s in steps]}
+        (work / "plans" / f"{name}.yaml").write_text(yaml.safe_dump(plan))
+    return site(work, missions=missions or ALARM_MISSIONS, triggers=triggers or ALARM_TRIGGERS, **site_keys)
+
+
+async def alarms(work: Path, path: Path, events: list[dict], seconds: float = 900.0, **timeline):
+    happening = parse_timeline({"events": events, **timeline})
+    return await run_shift(path, seconds, mode="fake", runs_dir=work / "runs", root=work, events=happening)
+
+
+def told(report) -> list[tuple]:
+    return [(e.kind, e.mission, e.status, e.start_s) for e in report.episodes]
+
+
+def shift_log(report) -> list:
+    return EventLog.read(Path(report.shift_dir) / "shift.jsonl")
+
+
+async def test_an_alarm_while_the_robot_waits_on_its_dock_starts_its_mission_at_once(work):
+    report = await alarms(work, alarm_site(work), [alarm(300, "cam_gate")])
+    assert told(report) == [
+        ("mission", "patrol", "success", 0.0),
+        ("mission", "check_gate", "success", 300.0),
+        ("mission", "patrol", "success", 600.0),
+    ]
+    (event,) = report.events
+    assert (event.id, event.name, event.data, event.at_s, event.received_s) == (
+        "e1", "alarm", {"camera": "cam_gate"}, 300.0, 300.0,
+    )  # fmt: skip
+    assert (event.mission, event.outcome, event.merged) == ("check_gate", "answered", False)
+    assert (event.start_s, event.look_s, event.to_look_s, event.looked_at) == (300.0, 320.0, 20.0, "gate")
+    assert event.runs == [report.episodes[1].run_id] and report.episodes[1].cause == "event"
+    assert (report.answered, report.to_look_median_s, report.to_look_p95_s, report.to_look_max_s) == (
+        1,
+        20.0,
+        20.0,
+        20.0,
+    )
+    assert (report.due, report.interrupted, report.failed, report.ok) == (3, 0, 0, True)
+
+
+async def test_an_alarm_during_a_patrol_interrupts_it_between_two_steps_never_inside_one(work):
+    """The alarm falls 30 s into the patrol, inside its second leg, which ends at 60 s. The patrol ends there, as
+    aborted with the reason preempted; the robot walks back to where missions begin, 60 s, then goes to look. The
+    patrol is not resumed: the next one on the schedule replaces it."""
+    report = await alarms(work, alarm_site(work), [alarm(30, "cam_gate")])
+    assert told(report) == [
+        ("mission", "patrol", "aborted", 0.0),
+        ("transit", "base", "success", 60.0),
+        ("mission", "check_gate", "success", 120.0),
+        ("mission", "patrol", "success", 600.0),
+    ]
+    patrol, _, check, _ = report.episodes
+    assert (patrol.reason, patrol.interrupted_by, patrol.end_s, patrol.cause) == (
+        "preempted",
+        "check_gate",
+        60.0,
+        "schedule",
+    )
+    manifest = json.loads((Path(patrol.episode_dir) / "manifest.json").read_text())
+    assert (manifest["status"], manifest["steps_completed"], manifest["steps_total"]) == ("aborted", 2, 4)
+    run_end = [e for e in EventLog.read(Path(patrol.episode_dir) / "events.jsonl") if e.kind == "run.end"]
+    assert run_end[0].data["reason"] == "preempted"  # the episode format has no new status for it
+    (event,) = report.events
+    assert (event.received_s, event.start_s, event.look_s, event.to_look_s) == (60.0, 120.0, 140.0, 110.0)
+    assert check.events == ["e1"] and check.late_s == 90.0
+    assert (report.interrupted, report.failed, report.succeeded, report.started, report.ok) == (1, 0, 2, 3, True)
+
+
+async def test_the_record_says_what_happened_to_every_event_and_mission_in_order(work):
+    (work / "events").mkdir()
+    (work / "events" / "night.yaml").write_text(yaml.safe_dump({"events": [alarm(30, "cam_gate")]}))
+    report = await run_shift(alarm_site(work), 900, mode="fake", runs_dir=work / "runs", root=work, events="night")
+    log = shift_log(report)
+    kinds = [e.kind for e in log if e.kind.startswith(("event.", "mission."))]
+    assert kinds == [
+        "mission.due", "mission.start",  # the patrol
+        "event.received", "mission.queued", "mission.interrupted", "mission.end",
+        "mission.start", "mission.end",  # the transit back to where missions begin
+        "mission.start", "event.answered", "mission.end",  # the check
+        "mission.due", "mission.start", "mission.end",  # the next patrol
+    ]  # fmt: skip
+    interrupted = next(e for e in log if e.kind == "mission.interrupted")
+    assert (interrupted.data["mission"], interrupted.data["by"], interrupted.data["sim_t"]) == (
+        "patrol",
+        "check_gate",
+        60.0,
+    )
+    queued = next(e for e in log if e.kind == "mission.queued")
+    assert (queued.data["mission"], queued.data["event"], queued.data["priority"]) == ("check_gate", "e1", 5)
+    saved = json.loads((Path(report.shift_dir) / "shift.json").read_text())
+    assert saved["events"][0]["to_look_s"] == 110.0 and saved["episodes"][0]["interrupted_by"] == "check_gate"
+    assert (saved["seed"], saved["interrupted"], saved["answered"], saved["to_look_p95_s"]) == (0, 1, 1, 110.0)
+    assert yaml.safe_load((Path(report.shift_dir) / "events.yaml").read_text())["events"][0]["at"] == 30
+
+
+async def test_a_mission_of_the_same_priority_waits_for_the_running_one_to_end(work):
+    missions = {**ALARM_MISSIONS, "check_gate": {"plan": "look_gate", "priority": 1}}
+    report = await alarms(work, alarm_site(work, missions=missions), [alarm(30, "cam_gate")])
+    assert told(report)[:2] == [("mission", "patrol", "success", 0.0), ("mission", "check_gate", "success", 120.0)]
+    assert report.interrupted == 0 and report.events[0].to_look_s == 110.0
+
+
+async def test_an_interrupted_alarm_mission_goes_back_in_the_queue_from_its_start(work):
+    """`check_far` is on its first leg when a more urgent alarm arrives: it gives way at 360 s, before its look, and
+    runs again from its start after the urgent one. Its event waited from 300 s to the look of the second run."""
+    missions = {**ALARM_MISSIONS, "check_gate": {"plan": "look_gate", "priority": 9}}
+    triggers = [{"every": "10m", "first": "1h", "mission": "patrol"}, *ALARM_TRIGGERS[1:]]  # no patrol in this one
+    path = alarm_site(work, missions=missions, triggers=triggers)
+    report = await alarms(work, path, [alarm(300, "cam_far"), alarm(310, "cam_gate")])
+    assert told(report) == [
+        ("mission", "check_far", "aborted", 300.0),
+        ("transit", "base", "success", 360.0),
+        ("mission", "check_gate", "success", 420.0),
+        ("mission", "check_far", "success", 460.0),
+    ]
+    far, gate = report.events
+    assert (far.outcome, far.start_s, far.look_s, far.to_look_s, len(far.runs)) == ("answered", 300.0, 520.0, 220.0, 2)
+    assert (gate.outcome, gate.received_s, gate.to_look_s) == ("answered", 360.0, 130.0)
+    again = [e.data for e in shift_log(report) if e.kind == "mission.queued" and e.data.get("again")]
+    assert [(d["mission"], d["events"]) for d in again] == [("check_far", ["e1"])]
+    assert (report.interrupted, report.answered, report.to_look_median_s, report.to_look_max_s) == (1, 2, 175.0, 220.0)
+    assert (report.failed, report.succeeded, report.ok) == (0, 2, True)
+
+
+async def test_a_second_alarm_for_a_mission_still_waiting_is_answered_by_the_same_run(work):
+    report = await alarms(work, alarm_site(work), [alarm(5, "cam_gate"), alarm(15, "cam_gate")])
+    assert told(report)[:3] == [
+        ("mission", "patrol", "aborted", 0.0),
+        ("transit", "base", "success", 20.0),
+        ("mission", "check_gate", "success", 40.0),
+    ]
+    first, second = report.events
+    assert (first.merged, second.merged, report.merged) == (False, True, 1)
+    assert (first.to_look_s, second.to_look_s) == (55.0, 45.0) and first.runs == second.runs
+    assert report.episodes[2].events == ["e1", "e2"] and report.answered == 2
+
+
+async def test_an_event_no_trigger_waits_for_is_recorded_and_changes_nothing(work):
+    report = await alarms(work, alarm_site(work), [alarm(30, "cam_roof"), {"at": 40, "name": "door_open"}])
+    assert told(report) == [("mission", "patrol", "success", 0.0), ("mission", "patrol", "success", 600.0)]
+    assert [(e.outcome, e.mission, e.reason) for e in report.events] == [
+        ("unmatched", None, "no trigger of the site waits for it")
+    ] * 2
+    assert (report.answered, report.to_look_p95_s, report.ok) == (0, None, True)
+    assert [e.kind for e in shift_log(report)].count("event.unmatched") == 2
+
+
+async def test_priority_means_the_same_for_a_mission_of_the_schedule(work):
+    missions = {"patrol": {"plan": "walk", "priority": 1}, "rounds": {"plan": "round", "priority": 5}}
+    triggers = [{"every": "10m", "mission": "patrol"}, {"every": "10m", "first": "30s", "mission": "rounds"}]
+    report = await alarms(work, alarm_site(work, missions=missions, triggers=triggers), [], seconds=500)
+    assert told(report) == [
+        ("mission", "patrol", "aborted", 0.0),
+        ("transit", "base", "success", 60.0),
+        ("mission", "rounds", "success", 120.0),
+    ]
+    assert report.episodes[0].interrupted_by == "rounds" and (report.interrupted, report.not_started) == (1, 0)
+
+
+async def test_nothing_is_interrupted_once_the_time_of_the_shift_is_over(work):
+    """A running mission finishes and no new one starts: an alarm that would start nothing interrupts nothing."""
+    report = await alarms(work, alarm_site(work), [alarm(40, "cam_gate")], seconds=50)
+    assert told(report) == [("mission", "patrol", "success", 0.0), ("mission", "check_gate", "not_started", None)]
+    (event,) = report.events
+    assert (event.outcome, event.reason) == ("waiting", "its mission had not run to a look when the shift ended")
+    assert (report.interrupted, report.not_started, report.ok) == (0, 1, False)
+
+
+async def test_a_mission_the_robot_has_no_way_to_begin_is_refused_with_its_reason(work):
+    """The fake walks through walls into a pocket. The alarm that arrives meanwhile has no way to where missions
+    begin: it is refused at the door, and the robot is stranded as before."""
+    walls = [
+        {"x": 20, "y": 5.5, "w": 4, "d": 0.3, "h": 2},
+        {"x": 18, "y": 7.5, "w": 0.3, "d": 3, "h": 2},
+        {"x": 22, "y": 7.5, "w": 0.3, "d": 3, "h": 2},
+        {"x": 20, "y": 9, "w": 4, "d": 0.3, "h": 2},
+    ]
+    places = {**SCENE["locations"], "pocket": {"pose": {"x": 20, "y": 7}}}
+    (work / "scenes" / "site.yaml").write_text(yaml.safe_dump({**SCENE, "locations": places, "obstacles": walls}))
+    intrude = {"id": "intrude", "steps": [{"skill": "navigate", "params": {"to": "pocket"}, "deadline_s": 200}]}
+    (work / "plans" / "intrude.yaml").write_text(yaml.safe_dump(intrude))
+    missions = {"in": {"plan": "intrude"}, "check_gate": {"plan": "look_gate", "priority": 5}}
+    triggers = [{"every": "10m", "mission": "in"}, {"on": "alarm", "mission": "check_gate"}]
+    report = await alarms(work, alarm_site(work, missions=missions, triggers=triggers), [alarm(10, "cam_gate")])
+    assert report.status == "stranded" and (report.refused, report.started, report.ok) == (1, 1, False)
+    refused = report.episodes[-1]
+    assert (refused.mission, refused.status, refused.events) == ("check_gate", "refused", ["e1"])
+    assert refused.reason.startswith("no way to 'base' from where the robot stands")
+    assert (report.events[0].outcome, report.events[0].reason) == ("refused", refused.reason)
+    assert "mission.refused" in [e.kind for e in shift_log(report)]
+
+
+async def test_a_charge_a_mission_waits_for_gives_way_to_a_more_urgent_one(work):
+    """The third `far_out` needs more charge and waits for it on the dock from 480 s. An alarm at 500 s cuts the
+    wait: its mission needs less and runs at once. `far_out` then charges for what both took, and starts at 840 s;
+    due again at 720 s while it waited, it is queued once."""
+    missions = {"far_out": {"plan": "long"}, "check_gate": {"plan": "look_gate", "priority": 5}}
+    triggers = [{"every": "4m", "mission": "far_out"}, {"on": "alarm", "mission": "check_gate"}]
+    path = alarm_site(work, missions=missions, triggers=triggers)
+    report = await alarms(work, path, [alarm(500, "cam_gate")], seconds=900)
+    assert [(e.mission, e.due_s, e.start_s) for e in report.episodes] == [
+        ("far_out", 0.0, 0.0),
+        ("far_out", 240.0, 240.0),
+        ("check_gate", 500.0, 500.0),
+        ("far_out", 480.0, 840.0),
+    ]
+    assert report.events[0].to_look_s == 20.0 and (report.merged, report.interrupted, report.succeeded) == (1, 0, 4)
+    assert report.battery_min_pct >= report.floor_pct
+    waits = [e.data["sim_t"] for e in shift_log(report) if e.kind == "mission.waits_for_charge"]
+    assert waits == [480.0, 540.0]
+
+
+async def test_a_charge_cut_at_a_time_of_the_schedule_that_never_comes_still_ends(work):
+    """The urgent round is first due at 510 s, after the shift's 500 s: it is never due. The charge `far_out` waits
+    for is cut there all the same, and must not wait on for a time that will not come."""
+    missions = {"far_out": {"plan": "long"}, "rounds": {"plan": "round", "priority": 5}}
+    triggers = [{"every": "4m", "mission": "far_out"}, {"every": "1h", "first": 510, "mission": "rounds"}]
+    path = alarm_site(work, missions=missions, triggers=triggers)
+    report = await asyncio.wait_for(alarms(work, path, [], seconds=500), timeout=20)
+    assert [(e.mission, e.status) for e in report.episodes] == [
+        ("far_out", "success"),
+        ("far_out", "success"),
+        ("far_out", "not_started"),
+    ]
+    assert report.status == "completed" and report.ended_s == 510.0
+
+
+async def test_drawn_alarms_make_the_same_shift_with_the_same_seed(work):
+    path = alarm_site(work)
+    draw = {
+        "draw": [
+            {
+                "name": "alarm",
+                "count": 6,
+                "every": "10m",
+                "between": [0, 115],
+                "data": {"camera": ["cam_gate", "cam_far"]},
+            }
+        ]
+    }
+
+    async def run(seed: int):
+        report = await run_shift(
+            path, 3600, mode="fake", seed=seed, runs_dir=work / "runs", root=work, events=parse_timeline(draw)
+        )
+        return [(e.at_s, e.data["camera"], e.to_look_s) for e in report.events], told(report), report
+
+    once, again, other = await run(1), await run(1), await run(2)
+    assert once[:2] == again[:2] and once[0] != other[0]
+    report = once[2]
+    assert (len(report.events), report.answered, report.seed) == (6, 6, 1)
+    assert {e.looked_at for e in report.events} == {"gate", "far"}
+    assert all(e.looked_at == e.data["camera"].removeprefix("cam_") for e in report.events)  # the right place
+    assert report.to_look_median_s <= report.to_look_p95_s <= report.to_look_max_s
+    assert report.battery_min_pct >= report.floor_pct  # an alarm waits for the charge its mission needs, like any
+
+
+async def test_a_file_that_is_not_a_timeline_is_refused_before_a_robot_is_opened(work):
+    (work / "events").mkdir()
+    (work / "events" / "bad.yaml").write_text("events: [{ at: soon, name: alarm }]\n")
+    with pytest.raises(TimelineError, match=r"events\.0\.at: 'soon' is not a duration"):
+        await run_shift(alarm_site(work), 60, mode="fake", runs_dir=work / "runs", root=work, events="bad")
+    with pytest.raises(TimelineError, match="no timeline 'night'"):
+        await run_shift(alarm_site(work), 60, mode="fake", runs_dir=work / "runs", root=work, events="night")
+    assert not (work / "runs").exists()

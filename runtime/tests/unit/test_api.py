@@ -298,6 +298,20 @@ def test_a_site_that_cannot_run_is_a_site_error_before_anything_starts(tmp_path)
     assert not (tmp_path / "runs").exists()
 
 
+def test_a_shift_takes_a_timeline_of_what_happens_outside_the_robot(tmp_path):
+    """ADR-0035: found like a site, by its name in the working folder's `events/`. The sample site waits for no
+    event, so the alarm is received and left."""
+    (tmp_path / "events").mkdir()
+    (tmp_path / "events" / "night.yaml").write_text(
+        "events:\n  - { at: 5m, name: alarm, data: { camera: cam_gate } }\n"
+    )
+    report = api.run_shift("yard_shift", "20m", mode="fake", root=tmp_path, events="night")
+    assert [(e.at_s, e.outcome, e.mission) for e in report.events] == [(300.0, "unmatched", None)] and report.ok
+    assert Path(report.shift_dir).parent == tmp_path / "runs" and (Path(report.shift_dir) / "events.yaml").is_file()
+    with pytest.raises(api.TimelineError, match="no timeline 'day'"):
+        api.run_shift("yard_shift", "20m", mode="fake", root=tmp_path, events="day")
+
+
 # --- what happened -----------------------------------------------------------------------------------------------
 def test_an_episode_is_read_by_its_folder_its_id_or_as_the_latest(tmp_path):
     runs = tmp_path / "runs"
