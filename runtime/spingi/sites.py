@@ -1,33 +1,49 @@
 """Sites as data: the file a shift is described in (ADR-0032).
 
 A site names the scene, the robot, the dock it charges on, the missions it may run and the triggers that put them in
-its queue. One schema, strict like a scene's (ADR-0028): a key nobody declares is an error, a number is a finite
-number. Scenes and plans are named as on the command line: a file, a file of the working folder's `scenes/` or
-`plans/`, or a sample. Whether the scene, the plans and the dock make a shift that can run is `shift.check_site`.
+its queue: a schedule (`every`), or an event from outside the robot (`on`, ADR-0035). One schema, strict like a
+scene's (ADR-0028): a key nobody declares is an error, a number is a finite number. Scenes and plans are named as on
+the command line: a file, a file of the working folder's `scenes/` or `plans/`, or a sample. Whether the scene, the
+plans and the dock make a shift that can run is `shift.check_site`.
 
     scene: yard_outdoor
     robot: go2
     dock: dock
     missions:
-      patrol: { plan: yard_patrol, priority: 1 }
+      patrol:     { plan: yard_patrol, priority: 1 }
+      check_pump: { plan: check_pump, priority: 5 }
     triggers:
       - { every: 15m, mission: patrol }
+      - { on: alarm, where: { camera: cam_pump }, mission: check_pump }
 """
 
 from __future__ import annotations
 
+import math
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any
 
 import yaml
-from pydantic import BeforeValidator, Field, ValidationError, WithJsonSchema, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    WithJsonSchema,
+    field_validator,
+    model_validator,
+)
 
 from spingi.core.types import NAME_PATTERN
 from spingi.robots import DEFAULT_ROBOT, PROFILES
 from spingi.scenes import _lines, _Part
 
 MIN_FLOOR_PCT = 10.0  # navigate refuses to start under 10 %: a floor below it would be one the robot cannot keep
+MAX_EVENT_KEYS = 16  # an event carries a small mapping: who raised it and where, not a payload
+MAX_EVENT_TEXT = 200
 _DURATION = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(s|m|h)?\s*$")  # no unit: seconds, as `--for 3600` arrives as text
 _UNIT_S = {"s": 1.0, "m": 60.0, "h": 3600.0}
 
@@ -53,6 +69,18 @@ Duration = Annotated[
 ]
 
 
+def _scalar(value: Any) -> Any:
+    if isinstance(value, str) and len(value) <= MAX_EVENT_TEXT:
+        return value
+    if isinstance(value, int | float) and math.isfinite(value):  # true and false are numbers to Python
+        return value
+    raise ValueError(f"a value of an event is text of at most {MAX_EVENT_TEXT} characters, a number, true or false")
+
+
+Scalar = Annotated[Any, AfterValidator(_scalar), WithJsonSchema({"type": ["string", "number", "boolean"]})]
+EventData = Annotated[dict[Name, Scalar], Field(max_length=MAX_EVENT_KEYS)]
+
+
 class SiteError(ValueError):
     """The site file contains something a site cannot hold, or describes a shift that cannot run. `errors` has one
     line per problem."""
@@ -68,9 +96,32 @@ class SiteMission(_Part):
 
 
 class SiteTrigger(_Part):
-    every: Duration = Field(gt=0, description="how often the mission is due")
+    """What puts a mission in the queue: a schedule (`every`, `first`) or an event (`on`, `where`)."""
+
+    model_config = ConfigDict(json_schema_extra={"oneOf": [{"required": ["every"]}, {"required": ["on"]}]})
+
     mission: Name
-    first: Duration = Field(default=0.0, ge=0, description="when it is first due, from the start of the shift")
+    every: Annotated[Duration, Field(gt=0)] | None = Field(default=None, description="how often the mission is due")
+    first: Duration = Field(default=0.0, ge=0, description="with every: when it is first due, from the shift's start")
+    on: Name | None = Field(default=None, description="the name of the event that makes the mission due: alarm")
+    where: EventData = Field(default_factory=dict, description="with on: what the event's data must hold, key by key")
+
+    @model_validator(mode="after")
+    def _a_schedule_or_an_event(self) -> SiteTrigger:
+        problems = []
+        if (self.every is None) == (self.on is None):
+            problems.append("a trigger has every (a schedule) or on (an event), one of the two")
+        elif self.every is None and "first" in self.model_fields_set:
+            problems.append("first goes with every: an event has no schedule")
+        elif self.on is None and self.where:
+            problems.append("where goes with on: a schedule has no event to match")
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
+
+    def matches(self, name: str, data: Mapping[str, Any]) -> bool:
+        """Whether an event is one this trigger waits for: its name, and every key of `where` equal in its data."""
+        return self.on == name and all(_same(data.get(key), value) for key, value in self.where.items())
 
 
 class SiteBattery(_Part):
@@ -105,6 +156,11 @@ class SiteFile(_Part):
         if problems:
             raise ValueError("; ".join(problems))
         return self
+
+
+def _same(a: Any, b: Any) -> bool:
+    """Equal as YAML reads them: `true` is not 1."""
+    return a == b and isinstance(a, bool) == isinstance(b, bool)
 
 
 def site_errors(raw: Any) -> list[str]:

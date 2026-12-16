@@ -338,7 +338,7 @@ class _Shift:
         self.drain = self.robot.profile.battery.drain_pct_per_m * ENERGY_MARGIN
         self.charge_rate = self.robot.profile.battery.charge_pct_per_s
         self.queue: list[_Due] = []
-        self.next_due = {i: t.first for i, t in enumerate(site.file.triggers)}
+        self.next_due = {i: t.first for i, t in enumerate(site.file.triggers) if t.every is not None}
         self.episodes: list[EpisodeRun] = []
         self.charges: list[Charge] = []
         self.due = self.merged = 0
@@ -407,7 +407,8 @@ class _Shift:
     def _queue_what_is_due(self) -> None:
         """Puts in the queue every mission whose time has come; one still waiting is not queued twice."""
         now = self.now()
-        for i, trigger in enumerate(self.site.file.triggers):
+        for i in self.next_due:
+            trigger = self.site.file.triggers[i]
             while self.next_due[i] <= now + TIME_EPS_S and self.next_due[i] < self.duration_s:
                 due_s = self.next_due[i]
                 self.next_due[i] += trigger.every
