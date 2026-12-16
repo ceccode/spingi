@@ -5,9 +5,11 @@ import pytest
 
 from spingi.bench import bench, format_report
 from spingi.cli import main
+from spingi.core.events import EventLog
 from spingi.core.human import ScriptedHuman
+from spingi.core.plan import load_plan
 from spingi.scenes import load_world
-from spingi.session import MODES, SessionConfig, run_session
+from spingi.session import MODES, SessionConfig, open_robot, run_plan, run_session
 
 PLAN = Path("plans/demo_material_runner.yaml")
 SCENE = Path("sim/scenes/warehouse_small.yaml")
@@ -106,6 +108,21 @@ async def test_on_the_fake_adapter_the_camera_sees_only_what_is_in_view(tmp_path
     result = await run_session(SessionConfig(plan=plan, scene=scene, runs_dir=tmp_path), ScriptedHuman())
     assert result.ok
     assert [e.data["anomalies"] for e in result.log.find("perception.result")] == [[], ["absent:toy"]]
+
+
+async def test_a_plan_run_on_an_open_robot_can_be_asked_to_stop_between_two_steps():
+    """What a shift interrupts a mission with (ADR-0035): the run ends aborted with the reason it was given, the
+    robot is stopped and left open, and the world is the one the steps done left."""
+    cfg = SessionConfig(plan=PLAN, scene=SCENE, write_episode=False)
+    plan, state, log = load_plan(PLAN), load_world(SCENE), EventLog(run_id="r-test")
+    robot = open_robot(cfg, state, record_dir=None, log=log)
+    asked = iter([None, None, "preempted"])
+    status, steps, final = await run_plan(
+        robot, cfg, plan, state, ScriptedHuman(), log, stop_button=False, stop_between_steps=lambda: next(asked)
+    )
+    assert (status, steps) == ("aborted", 2) and log.find("run.end")[0].data["reason"] == "preempted"
+    assert final.robot.pose != state.robot.pose and not robot.adapter.estopped
+    assert log.count("safety.armed") == 1 and robot.adapter.stop_called >= 1
 
 
 def test_every_mode_is_a_session_the_runtime_accepts():

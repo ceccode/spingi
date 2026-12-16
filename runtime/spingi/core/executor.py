@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, Field
@@ -67,6 +68,7 @@ class Executor:
         human_timeout_s: float = 300.0,
         clock=time.monotonic,
         deadline_clock: Clock | None = None,
+        stop_between_steps: Callable[[], str | None] | None = None,
     ) -> None:
         self.registry = registry
         self.robot = robot
@@ -76,6 +78,9 @@ class Executor:
         self.human_timeout_s = human_timeout_s
         self._clock = clock
         self._deadline_clock = deadline_clock  # robot time for step deadlines (simulated time in fast simulation)
+        # Asked before every step, never inside one: a reason ends the run there as aborted. Whoever runs several
+        # plans on one robot decides with it that another plan is more urgent (a shift, ADR-0035).
+        self._stop_between_steps = stop_between_steps
         if self.log.sim_clock is None and hasattr(robot, "sim_time_s"):
             self.log.sim_clock = lambda: robot.sim_time_s
 
@@ -107,6 +112,9 @@ class Executor:
             return _Stop("estop", "robot e-stopped")
         if run.plan.deadline_s is not None and self._clock() - run.started > run.plan.deadline_s:
             return _Stop("deadline", "run budget exhausted")
+        reason = self._stop_between_steps() if self._stop_between_steps is not None else None
+        if reason:
+            return _Stop("aborted", reason)
         return None
 
     async def _run_step(self, run: _Run, index: int, step: Step) -> _Stop | None:
