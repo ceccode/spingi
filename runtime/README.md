@@ -281,32 +281,32 @@ GATE PASSED
 
 At 60 % false negatives the same plan drops to about 74 % success with 26 operator requests per 100 runs, and the gate fails: the retries in the plan absorb moderate noise, not heavy noise.
 
-With `--physics` the robot walks, and the same gate measures drift, blocked paths and falls. Measured on 2026-11-01 (perception without noise; the seed changes the start by up to 3 cm and 3 degrees):
+With `--physics` the robot walks, and the same gate measures drift, blocked paths and falls. Measured on 2026-12-16 on MuJoCo 4.1.0 (perception without noise; the seed changes the start by up to 3 cm and 3 degrees):
 
 | Plan · scene | Robot | Runs | Success | Operator requests per 100 | Fatal runs (falls) | p95 simulated time |
 |---|---|---|---|---|---|---|
-| inspection round · `lab_small` | G1 | 30 | 100 % | 0 | 0 | 50.3 s |
-| inspection round · `lab_small` | Go2 | 30 | 100 % | 0 | 0 | 62.1 s |
+| inspection round · `lab_small` | G1 | 30 | 100 % | 0 | 0 | 51.5 s |
+| inspection round · `lab_small` | Go2 | 30 | 100 % | 0 | 0 | 57.5 s |
 | material runner · `warehouse_small` | G1 | 30 | 100 % | 0 | 0 | 92.3 s |
-| yard patrol · `yard_outdoor` | Go2 | 30 | 86.7 % | 13.3 | 0 | 180.2 s |
+| yard patrol · `yard_outdoor` | Go2 | 30 | 100 % | 0 | 0 | 155.2 s |
 | yard patrol · `yard_outdoor`, kinematic, for comparison | Go2 | 30 | 100 % | 0 | 0 | 99.4 s |
-| test track · `test_track` | Go2 | 20 | 80 % | 0 | 1 (1) | 110.3 s |
-| test track · `test_track` | G1 | 20 | 0 % | 0 | 19 (19), and one stumbled out of the geofence | – |
+| test track · `test_track` | Go2 | 20 | 60 % | 0 | 0 | 109.7 s |
+| test track · `test_track` | G1 | 20 | 0 % | 0 | 19 (19), and one stopped on the rough dirt | – |
 
-The kinematic base finishes the yard patrol every time in 100 s; walking, the Go2 needs about 170 s and fails some runs at the 10 cm kerb in front of door C, where it gets stuck halfway up (about one climb in 15, measured on the kerb alone). On the test track the Go2 crosses every surface, the rough dirt and the ramps in all 20 runs and fails only at the steps: the 10 cm one in 2 runs, the 15 cm one in 2. The G1's controller was trained on flat floors: indoors it passes, outdoors it falls. The report counts falls among the fatal runs.
+The kinematic base finishes the yard patrol every time in 100 s; walking, the Go2 needs about 155 s and takes the 10 cm curb in front of door C in all 30 runs. Over the hundreds of climbs of a shift it stops on that curb about once in 90 and tips over past it about once in 260 (ADR-0037). On the test track the Go2 crosses every surface, the rough dirt, the ramps and the 10 cm step in all 20 runs and fails only at the 15 cm step, above what its profile says its walking takes (`max_step_m`, 0.10 m): in 8 runs of 20, and in 54 of 130. The G1's controller was trained on flat floors: indoors it passes, outdoors it falls. The report counts falls among the fatal runs.
 
 With `--realistic` the robot also does not know exactly where it is (ADR-0016): its odometry drifts, its camera is noisy, the tags are read from the frames, and `navigate` corrects the pose with the scene's landmarks. The report adds the worst gap of each run between where the robot was and where it believed it was, at the end of a walk and before the correction; the landmark corrections per run; and the anomalies the inspections reported, which are false alarms when everything is in place:
 
 | Plan · scene | Robot | Runs | Success | Worst pose error per run, p50 · p95 | Landmark fixes per run | Anomalies per run | p95 simulated time |
 |---|---|---|---|---|---|---|---|
-| inspection round · `lab_small` | G1 | 30 | 100 % | 0.20 · 0.42 m | 8.5 | 1 (by design: no box at panel C) | 56.5 s |
-| inspection round · `lab_small` | Go2 | 30 | 100 % | 0.23 · 0.49 m | 8.4 | 2 (also the box on the shelf, out of the low camera's sight) | 82.5 s |
-| material runner · `warehouse_small` | G1 | 30 | 100 % | 0.41 · 0.94 m | 10.8 | 0 | 105.9 s |
-| yard patrol · `yard_outdoor` | Go2 | 30 | 100 % | 0.37 · 0.71 m | 25.5 | 0 | 229.5 s |
-| yard patrol · `yard_outdoor` without its landmarks | Go2 | 30 | 36.7 %, 3 falls, 53 operator requests per 100 | 1.43 · 2.26 m | 0 | 0.73 | 173.2 s |
-| test track · `test_track` | Go2 | 20 | 75 % | 0.28 · 0.53 m | 20.0 | 0 | 132.2 s |
+| inspection round · `lab_small` | G1 | 30 | 100 % | 0.21 · 0.42 m | 8.5 | 1 (by design: no box at panel C) | 57.1 s |
+| inspection round · `lab_small` | Go2 | 30 | 100 % | 0.26 · 0.46 m | 8.4 | 2 (also the box on the shelf, out of the low camera's sight) | 64.6 s |
+| material runner · `warehouse_small` | G1 | 30 | 96.7 %, one run stopped out of the geofence | 0.41 · 1.27 m | 10.9 | 0 | 105.8 s |
+| yard patrol · `yard_outdoor` | Go2 | 30 | 100 % | 0.39 · 0.66 m | 26.0 | 0.03 | 190.0 s |
+| yard patrol · `yard_outdoor` without its landmarks | Go2 | 30 | 46.7 %, 6 falls, 33 operator requests per 100 | 1.42 · 2.21 m | 0 | 0.9 | 157.9 s |
+| test track · `test_track` | Go2 | 20 | 50 % | 0.30 · 0.48 m | 19.8 | 0 | 125.8 s |
 
-Without the tags the yard patrol drifts by more than a metre: the Go2 walks off the side of the ramp, stops short of a waypoint, or inspects the wrong spot and reports a gauge or a sign missing while it is there. With them it finishes every run, about 25 % slower because it stops to look and walks the difference after each correction. Errors of 0.4 to 0.9 m before a correction are what a few per cent of drift gives over the legs of these scenes, and the robot does not act on them: where a tag is in view, it corrects them before it inspects or picks. On the test track the Go2 fails only at the steps, as in `--physics`. The drift figures are rough figures for a legged robot, not measurements of a Go2; they will be replaced by the robot's own in the lab (M4.1).
+Without the tags the yard patrol drifts by more than a meter: the Go2 walks off the side of the ramp, stops short of a waypoint, or inspects the wrong spot and reports a gauge or a sign missing while it is there. With them it finishes every run, about 20 % slower because it stops to look and walks the difference after each correction. Errors of 0.4 to 1.3 m before a correction are what a few percent of drift gives over the legs of these scenes, and the robot does not act on them: where a tag is in view, it corrects them before it inspects or picks. On the test track the Go2 fails only at the 15 cm step, as in `--physics`. In one warehouse run of 30 the G1 believes it is a meter from where it is on its way back to the dock and walks out of the geofence, which stops it; over 120 runs 116 complete (ADR-0037). The drift figures are rough figures for a legged robot, not measurements of a Go2; they will be replaced by the robot's own in the lab (M4.1).
 
 ## Shifts
 
@@ -339,7 +339,7 @@ COMPLETED · 32/32 missions succeeded · 0 transits · late at most 0 s · batte
 report: runs/s-20261128-.../shift.json
 ```
 
-That is the gliding base. Walking (`--mode physics`) is chaotic, and how a shift ends depends on the seed, the MuJoCo version and the machine. On MuJoCo 4.1.0, seed 0 ends at 1:02 as `ESTOP`, after 4 of 5 patrols: the Go2 tips over on the step up to the door. Seed 1 ends at 3:47 as `STRANDED`, after 15 of 16: stuck on a patrol, it does not make it back to its dock. Seed 2 completes all 32. With 0.4.0 on MuJoCo 3.14, seed 0 ended at 6:47 after 26 of 28: a foot caught in the ground as the Go2 turned on its dock and it went down, twisted on its legs, without tipping over, which after a second is a fall (ADR-0033). Thirty-two walking rounds in a row show what a benchmark of ten does not.
+That is the gliding base. Walking (`--mode physics`) is chaotic, and how a shift ends depends on the seed, the MuJoCo version and the machine. On MuJoCo 4.1.0, over seeds 0 to 9, nine shifts complete all 32 patrols and seed 2 ends at 1:47 as `ESTOP`, after 6 of 8: the Go2 stops on the curb in front of the door in one patrol and tips over past it in another. Before ADR-0037 a foot caught in the ground ended shifts too: with 0.4.0 on MuJoCo 3.14, seed 0 ended at 6:47 after 26 of 28, when a foot caught in the ground as the Go2 turned on its dock and it went down, twisted on its legs, without tipping over, which after a second is a fall (ADR-0033). Thirty-two walking rounds in a row show what a benchmark of ten does not.
 
 How a shift works:
 
@@ -392,7 +392,7 @@ COMPLETED · 21/41 missions succeeded · 20 interrupted · 20/20 events looked a
 - **The measure** is the time from the event to the first look at its place: the first `inspect` that succeeds in its mission, counted from the event's own time. `shift.json` lists every event with what became of it (`answered`, `no_look`, `waiting`, `refused`, `unmatched`), when and where the robot looked, and gives the median, the 95th percentile and the largest.
 - **A second alarm** for a mission still waiting is answered by the same run. An event no trigger waits for is recorded and changes nothing. A mission waiting for its charge gives way to a more urgent one.
 
-The sample is twenty alarms, one in each of the first twenty patrols of the yard, at a time and from a camera the seed draws. Gliding, on seeds 0, 1 and 2, all sixty alarms interrupt their patrol and are looked at in the right place: within two minutes at the 95th percentile (median 74 s, p95 94 s, at most 99 s), and no transit leg crosses an obstacle or goes over an edge of the ground the Go2 does not take. Walking (`--mode physics`), over 30 seeds on MuJoCo 4.1.0, 21 shifts get through the sample and 508 of the 519 alarms received are looked at, each in the right place: median 121 s, p95 153 s, at most 438 s. The straight leg home from the loading dock clears every obstacle and leaves the ramp by its side, 25 cm up, so the transit goes by the foot of the ramp instead (ADR-0036): 317 of 318 such walks arrive, and the other one ends on the dock itself. The other nine shifts end early with the Go2 stuck or down on ground it can walk: four on its dock at the end of a walk, four by the curb, one at the pump. None ends because of the way home.
+The sample is twenty alarms, one in each of the first twenty patrols of the yard, at a time and from a camera the seed draws. Gliding, on seeds 0, 1 and 2, all sixty alarms interrupt their patrol and are looked at in the right place: within two minutes at the 95th percentile (median 74 s, p95 94 s, at most 99 s), and no transit leg crosses an obstacle or goes over an edge of the ground the Go2 does not take. Walking (`--mode physics`), over 30 seeds on MuJoCo 4.1.0, 29 shifts get through the sample and 580 of the 581 alarms received are looked at, each in the right place: median 113 s, p95 143 s, at most 445 s. The straight leg home from the loading dock clears every obstacle and leaves the ramp by its side, 25 cm up, so the transit goes by the foot of the ramp instead (ADR-0036): all 373 such walks arrive. The other shift ends at its first alarm: on its way to the door the Go2 tips over past the 10 cm curb, the highest edge its walking takes. Before ADR-0037 nine shifts ended early, eight of them with a foot caught in the ground.
 
 ## Export to LeRobot
 
@@ -530,7 +530,7 @@ About 700 tests, about 100 seconds (4 skip by design: arm tests on robots withou
 
 **An adapter**: implement the `RobotAdapter` protocol in `spingi/adapters/`, add it to `ADAPTERS` in `tests/contract/test_adapter_contract.py` so the shared contract suite runs on it. Adapters translate; they hold no task logic. Besides the motion and sensor methods the port asks for a `clock` (the robot's time: `WallClock` on hardware), an `estopped` flag, `capabilities`, `set_speed_limit` (which can only lower the cap) and a `GripResult` from `gripper`; every motion command must check the e-stop (raise `RobotEstopped`) and the watchdog before it acts, and a command for a part the robot lacks raises `CapabilityMissing`.
 
-**A robot**: a `RobotProfile` in `spingi/robots.py` (name, alias, label, kind, capabilities, the battery's figures, the highest edge of the ground its walking takes, and for the simulator the model folder, the MJCF file, the root body, the standing height and the hand offsets), the vendored MJCF with its license under `sim/models/<name>/` and in `NOTICE`, a `head` camera in the MJCF, a GLB and its joint table for the viewer (`scripts/export_glb.py --robot <alias>`, then `npm run model:compress` in `viewer/`, and the table in `viewer/src/episode.ts`), the profile in `ADAPTERS` of the contract tests, and a golden episode. To walk in physics it also needs a walking policy: a folder under `sim/policies/` with `policy.npz`, `policy.json` (joint order, gains, default pose, action scale, observation terms), `LICENSE` and `README.md`, made by `scripts/import_policies.py` from the published weights, named in the profile's `policy` (and `maneuver_policy` if a second policy turns on the spot better), and checked by `tests/unit/test_locomotion.py`.
+**A robot**: a `RobotProfile` in `spingi/robots.py` (name, alias, label, kind, capabilities, the battery's figures, the highest edge of the ground its walking takes, and for the simulator the model folder, the MJCF file, the root body, the standing height and the hand offsets), the vendored MJCF with its license under `sim/models/<name>/` and in `NOTICE`, a `head` camera in the MJCF, a GLB and its joint table for the viewer (`scripts/export_glb.py --robot <alias>`, then `npm run model:compress` in `viewer/`, and the table in `viewer/src/episode.ts`), the profile in `ADAPTERS` of the contract tests, and a golden episode. To walk in physics it also needs a walking policy: a folder under `sim/policies/` with `policy.npz`, `policy.json` (joint order, gains, default pose, action scale, observation terms), `LICENSE` and `README.md`, made by `scripts/import_policies.py` from the published weights, named in the profile's `policy` (and `maneuver_policy` if a second policy turns on the spot better, `min_speed_mps` if they stand on slow commands), and checked by `tests/unit/test_locomotion.py`.
 
 **A perceiver**: implement `detect` and `localize` from the `Perceiver` protocol. A perceiver that reads pixels gets the image through a callable and the camera through `frame.camera_model`, like `MarkerPerceiver`; it never asks the adapter for anything else, so it can be tested on synthetic images (`tests/unit/test_markers.py`).
 
