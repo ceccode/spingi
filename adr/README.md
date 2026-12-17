@@ -18,7 +18,7 @@ Every significant architectural decision is a file in this folder: `NNNN-title.m
 | [0012](0012-robot-profiles-and-capabilities.md) | Robot profiles and capabilities; the Go2 quadruped as a second robot | Accepted | M3+ |
 | [0013](0013-locomotion-vendor-controller.md) | Locomotion from the vendor's controller; the simulator stays kinematic | Proposed; simulator part superseded by 0015 | M4.0 |
 | [0014](0014-runtime-on-a-laptop-then-on-board.md) | The runtime on a laptop in the lab, on-board for a pilot | Proposed | M4.0 |
-| [0015](0015-physics-locomotion-and-outdoor-ground.md) | Physics locomotion and outdoor ground in the simulator | Accepted, amended by 0016, 0033 and 0034 | M4.0 |
+| [0015](0015-physics-locomotion-and-outdoor-ground.md) | Physics locomotion and outdoor ground in the simulator | Accepted, amended by 0016, 0033, 0034 and 0037 | M4.0 |
 | [0016](0016-drifting-odometry-landmarks-and-camera-noise.md) | What the robot knows: drifting odometry, landmarks and a noisy camera | Accepted | M4.0 |
 | [0017](0017-head-camera-video.md) | What the robot sees, continuously: the head camera as a video | Accepted | M4.0 |
 | [0018](0018-viewer-checks-at-load-and-modules.md) | The viewer checks an episode once, when it loads, and is split by reason to change | Accepted | M4.0 |
@@ -40,6 +40,7 @@ Every significant architectural decision is a file in this folder: `NNNN-title.m
 | [0034](0034-the-robot-takes-the-grounds-contact-softness.md) | The robot takes the ground's contact softness, on any MuJoCo from 3.3.6 | Accepted | A2 |
 | [0035](0035-an-alarm-interrupts-the-mission-in-progress.md) | An alarm becomes a mission that interrupts the one in progress, between two steps | Accepted | A2 |
 | [0036](0036-a-leg-knows-the-edges-of-the-ground.md) | A leg knows the edges of the ground, and a robot profile says the highest one its walking takes | Accepted | A2 |
+| [0037](0037-the-ground-stops-a-foot-within-a-physics-step.md) | The ground stops a foot within a physics step, and the Go2's approach asks for no speed its policies stand at | Accepted | A2 |
 
 Proposed, to be accepted before the first robot (M4.1): 0013 (locomotion on the robot) and 0014 (where the runtime runs), written in M4.0, the prerequisites milestone that needs no robot. 0015 replaced the simulator half of 0013: the simulator can now walk the robots with learned policies on outdoor ground, while the robot itself will still walk with the vendor's controller. Q14 of the spec (perception on the real robot) is answered in simulation by 0016: `navigate` corrects its drifting pose with AprilTags at known places, read by `MarkerPerceiver`; the drift figures and the tag plan are to be checked with the first lab results. Multi-robot missions (a dog scouting for a humanoid) are out of scope for v0 and would need their own ADR after M4 (see 0012).
 
