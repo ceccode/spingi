@@ -1,3 +1,3 @@
 """Spingi, the Physical Agent Runtime: executor of simple physical tasks, sim-first."""
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
