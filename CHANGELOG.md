@@ -2,7 +2,7 @@
 
 What changed for people who use Spingi, newest first. Decisions and their reasons are in the [ADRs](adr/README.md); the milestones are in the [spec](docs/runtime-spec.md#12-milestones).
 
-## Unreleased
+## 0.6.0 (2026-12-19)
 
 An alarm becomes a mission that can interrupt the one in progress (ADR-0035), a leg knows the edges of the ground (ADR-0036), and a walking Go2 no longer gets a foot caught in the ground (ADR-0037).
 
