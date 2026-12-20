@@ -18,7 +18,7 @@ From a clone of the repository, without installing: replace `spingi mcp` in what
 
 ## Connect your agent
 
-The server is `spingi mcp`. It speaks MCP over standard input and output and works in the folder it is started in: it reads scenes and plans there and writes under `scenes/` and `runs/`. `--root DIR` names another folder.
+The server is `spingi mcp`. It speaks MCP over standard input and output and works in the folder it is started in: it reads scenes, plans, sites and timelines there and writes under `scenes/` and `runs/`. `--root DIR` names another folder.
 
 ### Claude Code
 
@@ -42,7 +42,7 @@ Add `--scope project` to write it to `.mcp.json` in the project, for everyone wh
 codex mcp add spingi -- spingi mcp
 ```
 
-Codex gives a tool 60 seconds by default, and a benchmark of a long plan takes longer. In `~/.codex/config.toml`:
+Codex gives a tool 60 seconds by default, and a benchmark of a long plan or a shift of eight hours takes longer. In `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.spingi]
@@ -86,12 +86,16 @@ The agent lists the Go2's skills, reads the `yard_outdoor` scene, writes a plan,
 
 The agent writes the scene, and the checks tell it what a first draft gets wrong: a misspelled section, a stop that faces away from the shelf, a place inside the bench. It shows you a map to compare with your floor plan, saves the scene under a name, and runs an inspection round in it. A floor plan as an image works too, with an agent that can read images: it measures, you confirm the scale.
 
+> Keep the Go2 on patrol in the yard every 15 minutes for a night of eight hours, and send it to look at the pump when the camera there raises an alarm. How long does it take to look?
+
+The agent reads the `shift` guide and writes a site file: the patrol on a schedule, a check of the pump for the camera's alarm, more urgent than the patrol. It writes a timeline of alarms for the night, checks the site and runs the shift. It ends with how many patrols ran, how long each alarm waited for a look, and the episodes to watch.
+
 ## The tools
 
 | Tool | What it does |
 |------|--------------|
 | `list_robots`, `list_skills` | The robots and what each can do; the skills a plan may use, with their parameters |
-| `get_guide` | Short guides: `workflow` (read first), `scene`, `plan`, `landmarks` |
+| `get_guide` | Short guides: `workflow` (read first), `scene`, `plan`, `landmarks`, `shift` |
 | `list_scenes`, `list_plans`, `read_scene`, `read_plan` | The samples and your own files, and their YAML |
 | `describe_scene` | The locations a plan can name, objects, obstacles, landmarks, routes, limits |
 | `validate_scene` | Why a file is not a scene, and what a robot would meet in it |
@@ -100,27 +104,29 @@ The agent writes the scene, and the checks tell it what a first draft gets wrong
 | `validate_plan` | What a run would refuse, in the run's own words, and what the plan would meet in the scene: a wall on the way, nothing in view, too little time for a robot that walks, an object without the tag a real camera needs |
 | `run_plan` | One run in simulation: status, every step with its attempts and reason, timeline, metrics, the `.zip` for the viewer |
 | `bench_plan` | Many runs and the sim-to-real gate |
-| `get_episode`, `get_events`, `get_episode_frame` | What happened in a run; its event log in pages; a frame the robot's camera took, as an image |
+| `validate_site` | Whether a shift can run on a site: every plan valid for the scene and the robot, a way to the dock and back, each mission within one charge |
+| `run_shift` | One robot on duty for hours: the missions a schedule and a timeline of events make due, each with its episode, the charges on the dock, and for every event whether and when the robot looked |
+| `get_episode`, `get_events`, `get_episode_frame` | What happened in a run or in a mission of a shift; its event log in pages; a frame the robot's camera took, as an image |
 
-`run_plan` and `bench_plan` take a `mode`: `fake` (instant, logic only), `kinematic` (MuJoCo, the base glides: the default), `physics` (the robot walks, drifts, can fall), `realistic` (walking with drifting odometry, a noisy camera and AprilTags read from frames). A plan is given by name or as YAML text; a scene by name, after `save_scene`.
+`run_plan`, `bench_plan` and `run_shift` take a `mode`: `fake` (instant, logic only), `kinematic` (MuJoCo, the base glides: the default), `physics` (the robot walks, drifts, can fall), `realistic` (walking with drifting odometry, a noisy camera and AprilTags read from frames). A plan is given by name or as YAML text; a scene by name, after `save_scene`. A site, the plans of its missions and a timeline are files the agent writes in the working folder's `sites/`, `plans/` and `events/`, or samples.
 
 The guides are also MCP resources (`spingi://guide/scene`) and two prompts, `create_scene` and `plan_task`, start the two conversations above in clients that show prompts.
 
 ## What the server will not do
 
-These are decisions, written in [ADR-0030](../adr/0030-agents-use-spingi-through-mcp-in-simulation.md):
+These are decisions, written in [ADR-0030](../adr/0030-agents-use-spingi-through-mcp-in-simulation.md) and, for shifts, [ADR-0038](../adr/0038-a-shift-runs-through-the-mcp-server.md):
 
 - **It does not drive a robot.** Only the in-memory robot and the simulator are reachable. A real robot is run by a person at the operator console.
 - **It has no tool that moves the robot outside a plan.** The agent proposes a plan; the runtime validates it and runs it ([ADR-0003](../adr/0003-llm-proposes-runtime-disposes.md)).
 - **The model is never the operator.** A step that asks for a person gets the fixed answer the call names, `abort` unless you ask for `skip` or `retry`, and the result counts the requests.
-- **It stays in its folder.** Files are read inside the working folder and among the samples, and written under `scenes/` and `runs/`. A path that leaves the folder, also through a link, is refused.
+- **It stays in its folder.** Files are read inside the working folder and among the samples, and written under `scenes/` and `runs/`. A path that leaves the folder, also through a link, is refused, and so is a site that names a scene or a plan outside it.
 - **It does not call out.** No network, no API key, no telemetry.
 
 ## Limits
 
-- A run takes from under a second to a minute or two; twenty walking runs of a long patrol take a few minutes. Raise the client's tool timeout as shown above.
-- One run at a time: a second call waits for the first.
-- One plan per run, from the scene's start pose, and nothing interrupts a run to start another. A patrol that repeats on a schedule is a shift: `spingi shift <site>` keeps one robot in its scene for hours, going back to its dock to charge (ADR-0032; no MCP tool yet). In a shift an alarm interrupts the patrol between two steps and the robot goes to look (ADR-0035), with the alarms of a simulated shift written in a timeline file. A robot that answers an alarm a program sends while it runs, or a spoken command, is still a program around Spingi. The agent can write it: it starts runs with `spingi run --json` or `spingi.api` and reads their reports ([how](../runtime/README.md#from-a-program-of-your-own)).
+- A run takes from under a second to a minute or two; twenty walking runs of a long patrol take a few minutes, and so does a shift of a day: an hour of a patrol every 15 minutes takes about 20 seconds, eight hours about two minutes. Raise the client's tool timeout as shown above.
+- One run or one shift at a time: a second call waits for the first.
+- One plan per run, from the scene's start pose, and nothing interrupts a run to start another. A patrol that repeats on a schedule is a shift: `run_shift` keeps one robot in its scene for hours, going back to its dock to charge (ADR-0032). In a shift an alarm interrupts the patrol between two steps and the robot goes to look (ADR-0035), with the alarms of a simulated shift written in a timeline file. A shift through the server lasts at most 24 hours of robot time and returns its whole report, which for a long shift with many alarms is large; a longer one is for `spingi shift` on the command line. The agent writes the site, its plans and the timeline as files, so a client with no file tools runs only the sample sites. A robot that answers an alarm a program sends while it runs, or a spoken command, is still a program around Spingi. The agent can write it: it starts runs with `spingi run --json` or `spingi.api` and reads their reports ([how](../runtime/README.md#from-a-program-of-your-own)).
 - Frames exist only where the machine can render them (an OpenGL context).
 - What the simulator cannot model, a scene cannot hold: rotated walls, pits, water, overhangs. See the `scene` guide.
 - A scene of a real home or workplace is personal data. It stays on your machine; keep it out of public repositories.

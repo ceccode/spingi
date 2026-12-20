@@ -448,9 +448,9 @@ print(report.summary.viewer)          # how to open the run in the viewer
 | `parse_plan(text or mapping)`, `check_plan(plan, scene, robot)` | A plan from data; what a run would refuse, in the run's own words, and what the plan would meet in the scene |
 | `run(plan, scene, robot=, mode=, ...)`, `arun(...)` | One run: its status, its episode, a summary with every step, the timeline, the metrics and the frames |
 | `bench(plan, scene, runs=, ...)`, `abench(...)` | Many runs and the sim-to-real gate: `report.passed` |
-| `sites()`, `read_site(name)`, `check_site(site)`, `site_schema()` | What a shift serves, and whether it can run |
+| `sites()`, `read_site(name)`, `check_site(site, confined=)`, `site_schema()` | What a shift serves, and whether it can run; `confined` holds the site and the files it names to the working folder and the samples |
 | `run_shift(site, duration, mode=, events=, ...)`, `arun_shift(...)` | One robot serving a site's schedule and the events of a timeline: every mission and transit, every event and when the robot looked at its place, the charges, the totals |
-| `episodes()`, `episode_summary(run)`, `events(run, kinds=, offset=, limit=)`, `frame(run, ref)` | What happened in a run, by run id, `latest` or folder |
+| `episodes()`, `episode_summary(run)`, `events(run, kinds=, offset=, limit=)`, `frame(run, ref)` | What happened in a run, by run id, `latest` or folder; a mission of a shift by its run id too |
 
 `mode` says how close to the real robot the run is: `fake` (the in-memory robot, the default of `run`), `kinematic` (MuJoCo, the base glides), `physics` (the robot walks), `realistic` (walking with drifting odometry, a noisy camera and tags read from frames). A scene or a plan is named as on the command line; a plan can also be a mapping or a `TaskPlan`. A step that needs a person gets `on_failure` (`abort` by default) as the answer. Nothing is printed, and what cannot start raises before a run folder is made: `api.PlanError`, `api.SceneError`, `api.UnknownSample`, `ValueError`. In a program with an event loop use `arun` and `abench`; cancelling the task stops the robot, ends the run as aborted and still writes the episode.
 
@@ -472,13 +472,13 @@ uv run --with "spingi[sim]" python my_service.py
 
 ## MCP server
 
-`spingi mcp` serves the API above to a coding agent over the Model Context Protocol (ADR-0030): seventeen tools to know the robots and their skills, read and write scenes and plans, check them, run them in simulation and read what happened. How to connect Claude Code, Codex and OpenCode, what to ask and what each tool does is in [docs/agents.md](https://github.com/ceccode/spingi/blob/main/docs/agents.md).
+`spingi mcp` serves the API above to a coding agent over the Model Context Protocol (ADR-0030): nineteen tools to know the robots and their skills, read and write scenes and plans, check them, run them in simulation and read what happened, and to check a site and run a shift on it (ADR-0038). How to connect Claude Code, Codex and OpenCode, what to ask and what each tool does is in [docs/agents.md](https://github.com/ceccode/spingi/blob/main/docs/agents.md).
 
 ```bash
 uv run spingi mcp --root ~/my-robot-project
 ```
 
-The server works in one folder, `--root` (default: the current one): it reads scenes and plans there and among the samples, and writes under its `scenes/` and `runs/`. It is a planner like the LLM planner: it proposes plans, the runtime validates and runs them. It reaches only the fake adapter and the simulator, has no tool that moves the robot outside a plan, answers every request for an operator with the fixed policy the call names, makes no network call and runs one session at a time. The four guides it gives an agent (`spingi/guides/`: workflow, scene, plan, landmarks) are checked by tests against the code they describe.
+The server works in one folder, `--root` (default: the current one): it reads scenes, plans, sites and timelines there and among the samples, and writes under its `scenes/` and `runs/`. It is a planner like the LLM planner: it proposes plans, the runtime validates and runs them. It reaches only the fake adapter and the simulator, has no tool that moves the robot outside a plan, answers every request for an operator with the fixed policy the call names, makes no network call and runs one session at a time. The five guides it gives an agent (`spingi/guides/`: workflow, scene, plan, landmarks, shift) are checked by tests against the code they describe.
 
 ## Replay and golden episodes
 

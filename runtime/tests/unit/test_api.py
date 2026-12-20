@@ -396,11 +396,31 @@ def yaml_blocks(topic: str) -> list[str]:
     return re.findall(r"```yaml\n(.*?)```", api.guide(topic), re.S)
 
 
-def test_the_guides_are_four_and_an_unknown_topic_names_them():
-    assert api.guides() == ["landmarks", "plan", "scene", "workflow"]
+def test_the_guides_are_five_and_an_unknown_topic_names_them():
+    assert api.guides() == ["landmarks", "plan", "scene", "shift", "workflow"]
     assert api.guide("workflow").startswith("# Working with Spingi")
-    with pytest.raises(ValueError, match="no guide 'cooking'; known: landmarks, plan, scene, workflow"):
+    with pytest.raises(ValueError, match="no guide 'cooking'; known: landmarks, plan, scene, shift, workflow"):
         api.guide("cooking")
+
+
+def test_the_shift_a_guide_teaches_with_can_run_and_looks_at_every_alarm(tmp_path):
+    """The site, its two plans and its timeline, in the scene of the scene guide, held to the folder as the MCP
+    server holds them."""
+    api.save_scene("stock_room", yaml_blocks("scene")[0], tmp_path)
+    round_, check, site, timeline = yaml_blocks("shift")
+    files = {"plans/check_rack": round_, "plans/check_bench": check, "sites/stock_room": site, "events/door": timeline}
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / f"{name}.yaml").write_text(text)
+    checked = api.check_site("stock_room", tmp_path, confined=True)
+    assert checked.valid and (checked.start, checked.dock) == ("dock", "dock"), checked.errors
+    for plan in ("check_rack", "check_bench"):
+        warned = api.check_plan(plan, "stock_room", root=tmp_path)
+        assert warned.valid and warned.warnings == [], (plan, warned.warnings)
+
+    report = api.run_shift("stock_room", "1h", mode="fake", root=tmp_path, events="door", confined=True)
+    assert report.ok and (report.due, report.succeeded + report.interrupted) == (8, 8), report
+    assert [(e.outcome, e.looked_at) for e in report.events] == [("answered", "bench")] * 4
 
 
 def test_the_scene_a_guide_teaches_with_is_a_scene_without_warnings_and_its_plan_runs_in_it(tmp_path):

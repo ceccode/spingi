@@ -21,7 +21,7 @@ SAMPLE = ["spingi", "run", "demo_inspection_round", "--adapter", "sim", "--quiet
 PACKAGED = (
     "from spingi import api, assets; "
     "assert assets.ASSETS_DIR.name == '_assets', assets.ASSETS_DIR; "
-    "assert api.guide('workflow') and len(api.guides()) == 4; "
+    "assert api.guide('shift') and len(api.guides()) == 5; "
     "assert api.describe_scene('yard_outdoor').terrain; "
     "assert api.check_site('yard_shift').valid; "
     "assert api.run_shift('yard_shift', '20m', mode='fake').succeeded == 2; "
