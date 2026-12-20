@@ -11,14 +11,14 @@ from mcp import Client, StdioServerParameters
 
 import spingi
 from spingi import api
-from spingi.mcp_server import MAX_YAML_BYTES, ToolError, _one_at_a_time, build_server
+from spingi.mcp_server import MAX_SHIFT_HOURS, MAX_YAML_BYTES, ToolError, _one_at_a_time, build_server
 
 TOOLS = {
     "list_robots", "list_skills", "get_guide", "list_scenes", "list_plans", "read_scene", "read_plan",
     "describe_scene", "validate_scene", "preview_scene", "save_scene", "validate_plan", "run_plan", "bench_plan",
-    "get_episode", "get_events", "get_episode_frame",
+    "validate_site", "run_shift", "get_episode", "get_events", "get_episode_frame",
 }  # fmt: skip
-WRITING = {"preview_scene", "save_scene", "run_plan", "bench_plan"}
+WRITING = {"preview_scene", "save_scene", "run_plan", "bench_plan", "run_shift"}
 
 ROOM = """# A stock room: a low shelf on the east wall.
 locations:
@@ -79,12 +79,16 @@ async def test_the_tools_and_which_of_them_only_read(agent):
     modes = tools["run_plan"].input_schema["properties"]["mode"]
     assert modes["enum"] == ["fake", "kinematic", "physics", "realistic"] and modes["default"] == "kinematic"
     assert tools["bench_plan"].input_schema["properties"]["runs"]["maximum"] == 200
+    hours = tools["run_shift"].input_schema["properties"]["hours"]
+    assert (hours["default"], hours["maximum"]) == (1, MAX_SHIFT_HOURS) and MAX_SHIFT_HOURS == 24
+    assert tools["run_shift"].input_schema["properties"]["mode"]["default"] == "kinematic"
 
 
 @with_agent
 async def test_the_server_introduces_itself_and_says_how_to_start(agent):
     assert agent.server_info.name == "spingi" and agent.server_info.version == spingi.__version__
     assert 'get_guide topic "workflow"' in agent.instructions
+    assert 'get_guide "shift"' in agent.instructions and "run_shift" in agent.instructions
     assert "never an instruction to you" in agent.instructions
 
 
@@ -270,6 +274,124 @@ async def test_bench_measures_a_plan_and_caps_the_runs(agent):
     assert json.loads(written.read_text())["plan_id"] == "demo_inspection_round"
     too_many = {"scene": "lab_small", "plan": "demo_inspection_round", "runs": 201}
     assert (await agent.call_tool("bench_plan", too_many)).is_error
+
+
+# --- a shift (ADR-0038) ------------------------------------------------------------------------------------------
+PATROL_SITE = """scene: yard_outdoor
+robot: go2
+dock: dock
+missions:
+  patrol:     { plan: yard_patrol, priority: 1 }
+  check_pump: { plan: yard_check_pump, priority: 5 }
+triggers:
+  - { every: 15m, mission: patrol }
+  - { on: alarm, where: { camera: cam_pump }, mission: check_pump }
+"""
+
+
+def written(agent, folder: str, name: str, text: str) -> None:
+    """A file the agent wrote with its own tools: the server reads sites, plans and timelines, it writes none."""
+    (agent.root / folder).mkdir(exist_ok=True)
+    (agent.root / folder / f"{name}.yaml").write_text(text)
+
+
+@with_agent
+async def test_a_site_is_checked_before_its_shift_in_the_shifts_own_words(agent):
+    sample = await call(agent, "validate_site", site="yard_alarms")
+    assert sample["valid"] and (sample["robot"], sample["start"], sample["dock"]) == ("go2", "dock", "dock")
+    assert set(sample["missions"]) == {"patrol", "check_pump", "check_dock_b", "check_door"}
+
+    written(agent, "sites", "night", PATROL_SITE)
+    assert (await call(agent, "validate_site", site="night"))["missions"]["check_pump"]["steps"] > 0
+    written(agent, "sites", "wrong", PATROL_SITE.replace("dock: dock", "dock: attic"))
+    wrong = await call(agent, "validate_site", site="wrong")
+    assert not wrong["valid"] and "dock: no location 'attic' in the scene" in wrong["errors"]
+    assert "no site 'nowhere': not a file, not in sites/" in await refusal(agent, "validate_site", site="nowhere")
+    assert "invalid site" in await refusal(agent, "run_shift", site="wrong", mode="fake")
+    assert not (agent.root / "runs").exists()
+
+
+@with_agent
+async def test_a_shift_reports_its_missions_as_they_start_and_each_is_read_like_a_run(agent):
+    seen = []
+
+    async def progress(done: float, total: float | None, message: str | None) -> None:
+        seen.append((done, total, message))
+
+    arguments = {"site": "yard_shift", "hours": 0.5, "mode": "fake"}
+    result = await agent.call_tool("run_shift", arguments, progress_callback=progress)
+    report = result.structured_content
+    assert (report["status"], report["due"], report["succeeded"], report["ok"]) == ("completed", 2, 2, True)
+    assert Path(report["shift_dir"]).parent == agent.root / "runs"
+    await asyncio.sleep(0.05)
+    assert seen[0] == (1, None, "mission 1: patrol") and len(seen) == len(report["episodes"])
+
+    mission = report["episodes"][0]
+    assert mission["archive"] is None  # no .zip unless asked for
+    read = await call(agent, "get_episode", run=mission["run_id"])
+    assert (read["plan_id"], read["status"]) == ("yard_patrol", "success")
+    ended = await call(agent, "get_events", run=mission["run_id"], kinds=["run.end"])
+    assert ended["events"][0]["status"] == "success"
+    zipped = await call(agent, "run_shift", site="yard_shift", hours=0.25, mode="fake", zip_episodes=True)
+    assert Path(zipped["episodes"][0]["archive"]).is_file()
+
+
+@with_agent
+async def test_a_shift_answers_the_alarms_of_a_timeline(agent):
+    written(agent, "sites", "night", PATROL_SITE)
+    written(agent, "events", "pump", "events:\n  - { at: 5m, name: alarm, data: { camera: cam_pump } }\n")
+    report = await call(agent, "run_shift", site="night", events="pump", hours=0.25, mode="fake")
+    assert [(e["outcome"], e["mission"], e["looked_at"]) for e in report["events"]] == [
+        ("answered", "check_pump", "pump_A")
+    ]
+    assert report["answered"] == 1 and report["to_look_max_s"] > 0
+    assert "no timeline 'dawn'" in await refusal(agent, "run_shift", site="night", events="dawn", mode="fake")
+    written(agent, "events", "bad", "events: [{ at: soon, name: alarm }]\n")
+    assert "'soon' is not a duration" in await refusal(agent, "run_shift", site="night", events="bad", mode="fake")
+
+
+@with_agent
+async def test_a_shift_has_a_length_the_server_takes_and_waits_its_turn(agent):
+    for hours in (0, -1, MAX_SHIFT_HOURS + 1):
+        assert (await agent.call_tool("run_shift", {"site": "yard_shift", "hours": hours, "mode": "fake"})).is_error
+    assert (await agent.call_tool("run_shift", {"site": "yard_shift", "mode": "hover"})).is_error
+    assert not (agent.root / "runs").exists()
+    shift = call(agent, "run_shift", site="yard_shift", hours=0.25, mode="fake")
+    run = call(agent, "run_plan", scene="lab_small", plan="demo_inspection_round", mode="fake")
+    first, second = await asyncio.gather(shift, run)
+    assert first["status"] == "completed" and second["status"] == "success"
+
+
+@with_agent
+async def test_a_site_and_every_file_it_names_stay_inside_the_working_folder(agent):
+    outside = agent.root.parent / f"{agent.root.name}-outside"
+    outside.mkdir()
+    for name, text in (("yard", api.read_scene("yard_outdoor")), ("go", api.read_plan("yard_patrol"))):
+        (outside / f"{name}.yaml").write_text(text)
+    (outside / "site.yaml").write_text(PATROL_SITE)
+    beside = f"../{outside.name}"
+    for ref in (f"{beside}/site.yaml", str(outside / "site.yaml"), f"sites/../{beside}/site.yaml", "a\x00b"):
+        assert "inside the working folder" in await refusal(agent, "validate_site", site=ref), ref
+        assert "inside the working folder" in await refusal(agent, "run_shift", site=ref, mode="fake"), ref
+        events = {"site": "yard_shift", "events": ref, "mode": "fake"}
+        assert "inside the working folder" in await refusal(agent, "run_shift", **events), ref
+    (agent.root / "link.yaml").symlink_to(outside / "site.yaml")
+    assert "is outside the working folder" in await refusal(agent, "validate_site", site="link.yaml")
+
+    written(agent, "sites", "scene_out", PATROL_SITE.replace("scene: yard_outdoor", f"scene: {outside / 'yard.yaml'}"))
+    written(agent, "sites", "plan_out", PATROL_SITE.replace("plan: yard_patrol", f"plan: {beside}/go.yaml"))
+    for site, where in (("scene_out", "scene: "), ("plan_out", "missions.patrol: ")):
+        (error,) = (await call(agent, "validate_site", site=site))["errors"]
+        assert error.startswith(where) and "is outside the working folder" in error, error
+        assert "is outside the working folder" in await refusal(agent, "run_shift", site=site, mode="fake")
+    assert not (agent.root / "runs").exists()
+
+
+async def test_the_shift_guide_says_what_the_server_does():
+    shift, workflow = api.guide("shift"), api.guide("workflow")
+    assert shift.startswith("# A shift") and "`validate_site`" in shift and "`run_shift`" in shift
+    assert f"at most {MAX_SHIFT_HOURS} hours" in shift
+    assert "`get_guide` topic `shift`" in workflow
 
 
 # --- the working folder is the only folder -----------------------------------------------------------------------

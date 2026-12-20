@@ -2,6 +2,21 @@
 
 What changed for people who use Spingi, newest first. Decisions and their reasons are in the [ADRs](adr/README.md); the milestones are in the [spec](docs/runtime-spec.md#12-milestones).
 
+## Unreleased
+
+A coding agent checks a site and runs a shift through the MCP server (ADR-0038).
+
+### Added
+
+- **Shifts from the MCP server.** Two tools: `validate_site` says whether a shift can run on a site, every reason at once, and `run_shift` keeps one robot on duty for up to 24 hours of robot time, one by default, with a timeline of events if the site waits for some. It reports each mission as it starts and returns the shift report. `get_episode`, `get_events` and `get_episode_frame` take the run id of a mission. The site, the scene and the plans it names and the timeline are read only in the working folder and among the samples.
+- **A guide for shifts**, `get_guide` topic `shift`: the site and the timeline formats, how to read the report, what to say to the person. Its examples are run by a test.
+- In the API: `check_site(..., confined=)` and `run_shift(..., confined=)` hold a site and every file it names to the working folder and the samples, for a caller that passes on a site it did not write; `locate_timeline`.
+
+### Changed
+
+- `episode_summary`, `events` and `frame` find a mission of a shift by its run id. Before, only its folder found it.
+- The `workflow` guide sends an agent to the `shift` guide and the two tools, no longer to `spingi shift` on the command line.
+
 ## 0.6.0 (2026-12-19)
 
 An alarm becomes a mission that can interrupt the one in progress (ADR-0035), a leg knows the edges of the ground (ADR-0036), and a walking Go2 no longer gets a foot caught in the ground (ADR-0037).
