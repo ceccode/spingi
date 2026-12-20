@@ -288,6 +288,20 @@ def test_a_shift_serves_the_schedule_and_reports_every_episode(tmp_path):
     json.dumps(report.model_dump())
 
 
+def test_a_mission_of_a_shift_is_read_by_its_run_id_like_any_run(tmp_path):
+    """ADR-0038: its episode is in the shift's folder, and a run id finds it there."""
+    runs = tmp_path / "runs"
+    alone = api.run(TWO_STEPS, "lab_small", runs_dir=runs)
+    report = api.run_shift("yard_shift", "30m", mode="fake", runs_dir=runs)
+    mission = report.episodes[1]
+    assert Path(mission.episode_dir).parent == Path(report.shift_dir)
+    assert api.episode_summary(mission.run_id, runs_dir=runs).plan_id == "yard_patrol"
+    assert api.events(mission.run_id, kinds=["run.end"], runs_dir=runs).events[0]["status"] == "success"
+    assert api.episode_summary(runs_dir=runs).run_id == alone.run_id  # latest: the latest run on its own
+    with pytest.raises(FileNotFoundError):
+        api.episode_summary("r-20260101-000000-abcdef", runs_dir=runs)
+
+
 def test_a_caller_can_hold_a_site_and_what_it_names_to_the_working_folder(tmp_path):
     """ADR-0038, for a caller that passes on references it did not write, as the MCP server does."""
     outside = tmp_path / "yard.yaml"

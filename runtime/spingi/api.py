@@ -730,7 +730,9 @@ def _episode_dir(run: Path | str, runs_dir: Path | str | None, root: Path | str 
             raise FileNotFoundError(f"no episode in {_runs_dir(runs_dir, root)}")
         folder = _runs_dir(runs_dir, root) / known[0]
     elif _RUN_ID.match(str(run)):
-        folder = _runs_dir(runs_dir, root) / str(run)
+        runs = _runs_dir(runs_dir, root)
+        in_a_shift = sorted(runs.glob(f"s-*/{run}"))  # a mission's episode is in its shift's folder (ADR-0038)
+        folder = in_a_shift[0] if in_a_shift and not (runs / str(run)).is_dir() else runs / str(run)
     else:
         raise FileNotFoundError(f"no episode {run!r}: give a run id, 'latest' or an episode folder")
     if not (folder / "manifest.json").is_file():
