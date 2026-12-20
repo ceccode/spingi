@@ -102,6 +102,7 @@ __all__ = [
     "locate_plan",
     "locate_scene",
     "locate_site",
+    "locate_timeline",
     "parse_plan",
     "plan_schema",
     "plans",
@@ -206,6 +207,11 @@ def locate_plan(plan: Path | str, root: Path | str | None = None, confined: bool
 
 def locate_site(site: Path | str, root: Path | str | None = None, confined: bool = False) -> Path:
     return assets.resolve_site(site, root, confined)
+
+
+def locate_timeline(events: Path | str, root: Path | str | None = None, confined: bool = False) -> Path:
+    """The file a timeline reference stands for: a path, a file of the working folder's `events/`, or a sample."""
+    return assets.resolve_timeline(events, root, confined)
 
 
 def guides() -> list[str]:
@@ -477,10 +483,12 @@ def bench(plan: PlanSource, scene: Path | str = DEFAULT_SCENE, **options: Any) -
 
 
 # --- shifts (ADR-0032) -------------------------------------------------------------------------------------------
-def check_site(site: Path | str, root: Path | str | None = None) -> SiteCheck:
+def check_site(site: Path | str, root: Path | str | None = None, confined: bool = False) -> SiteCheck:
     """Whether a shift can run on a site: every plan valid for the scene and the robot, missions beginning at the
-    robot's start, the dock reachable, every mission within a charge above the floor. `errors` says why not."""
-    return _check_site(site, root)
+    robot's start, the dock reachable, every mission within a charge above the floor. `errors` says why not.
+    `confined`: a site, a scene or a plan outside the working folder and the samples is one of the errors, for a
+    caller that passes on a site it did not write (ADR-0038)."""
+    return _check_site(site, root, confined)
 
 
 async def arun_shift(
@@ -495,6 +503,7 @@ async def arun_shift(
     root: Path | str | None = None,
     on_event: Callable[[Event], None] | None = None,
     events: Path | str | None = None,
+    confined: bool = False,
 ) -> ShiftReport:
     """One robot serves the site's triggers for `duration` of robot time (seconds, or `90m`, `8h`): every mission a
     validated plan with its own episode, the robot back on its dock to charge in between. `events` is a timeline of
@@ -503,8 +512,9 @@ async def arun_shift(
     progress between two steps. The times a timeline draws come from `seed`. A site that cannot run raises
     `SiteError`, a file that is not a timeline `TimelineError`, before a robot is opened. The report and the
     episodes go to `runs/<shift id>/`. `on_event` is called with each line of the shift's log (a mission due,
-    started, interrupted, ended; an event received; a charge). Cancelling the task stops the robot and still writes
-    the report."""
+    started, interrupted, ended; an event received; a charge). Canceling the task stops the robot and still writes
+    the report. `confined` holds the site, what it names and the timeline to the working folder and the samples, as
+    in `check_site`."""
     return await _run_shift(
         site,
         seconds(duration),
@@ -516,6 +526,7 @@ async def arun_shift(
         zip_episodes=zip_episodes,
         on_event=on_event,
         events=events,
+        confined=confined,
     )
 
 

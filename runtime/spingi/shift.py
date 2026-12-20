@@ -113,11 +113,12 @@ class _Site:
     back_pct: float  # the walk from where missions begin to the dock, with the margin
 
 
-def check_site(site: Path | str | SiteFile, root: Path | str | None = None) -> SiteCheck:
+def check_site(site: Path | str | SiteFile, root: Path | str | None = None, confined: bool = False) -> SiteCheck:
     """Whether a shift can run on this site: every plan valid for the scene and the robot, the robot starting at a
-    location, the dock reachable from there and back, every mission within one charge above the floor."""
+    location, the dock reachable from there and back, every mission within one charge above the floor. `confined`:
+    the site, its scene and its plans must be files of the working folder or samples (ADR-0038)."""
     try:
-        found = _read_site(site, root)
+        found = _read_site(site, root, confined)
     except SiteError as exc:
         return SiteCheck(valid=False, errors=exc.errors)
     return SiteCheck(
@@ -139,20 +140,20 @@ def check_site(site: Path | str | SiteFile, root: Path | str | None = None) -> S
     )
 
 
-def _read_site(site: Path | str | SiteFile, root: Path | str | None) -> _Site:
-    """Every problem at once, as a `SiteError`."""
+def _read_site(site: Path | str | SiteFile, root: Path | str | None, confined: bool = False) -> _Site:
+    """Every problem at once, as a `SiteError`. A file outside the working folder is one of them when `confined`."""
     path = None
     if not isinstance(site, SiteFile):
         try:
-            path = assets.resolve_site(site, root)
-        except FileNotFoundError as exc:
+            path = assets.resolve_site(site, root, confined)
+        except (FileNotFoundError, assets.OutsideWorkspace) as exc:
             raise SiteError(str(exc)) from exc
         site = load_site(path)
     errors: list[str] = []
     try:
-        scene_path = assets.resolve_scene(site.scene, root)
+        scene_path = assets.resolve_scene(site.scene, root, confined)
         scene = load_scene(scene_path)
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, assets.OutsideWorkspace, ValueError) as exc:
         raise SiteError(f"scene: {exc}") from exc
     profile = get_profile(site.robot)
     start = start_location(scene)
@@ -175,9 +176,9 @@ def _read_site(site: Path | str | SiteFile, root: Path | str | None) -> _Site:
     need: dict[str, float] = {}
     for name, mission in site.missions.items():
         try:
-            plan_path = assets.resolve_plan(mission.plan, root)
+            plan_path = assets.resolve_plan(mission.plan, root, confined)
             plan = load_plan(plan_path)
-        except (FileNotFoundError, PlanError) as exc:
+        except (FileNotFoundError, assets.OutsideWorkspace, PlanError) as exc:
             errors.append(f"missions.{name}: {exc}")
             continue
         problems = validate_plan(plan, default_registry(), profile.capabilities, scene.world().locations)
@@ -308,18 +309,20 @@ async def run_shift(
     on_event: Callable[[Event], None] | None = None,
     stop_button: bool = False,
     events: Path | str | TimelineFile | None = None,
+    confined: bool = False,
 ) -> ShiftReport:
     """Serves the site's triggers for `duration_s` of robot time and returns the report. `events` is the timeline of
     what happens outside the robot during the shift, with `seed` for the times it draws. A site that cannot run
     raises `SiteError`, a file that is not a timeline `TimelineError`, both before a robot is opened. `stop_button`:
     Ctrl+C e-stops the robot and ends the shift; a program without a terminal cancels the task instead, with the
-    same result."""
+    same result. `confined`: the site, what it names and the timeline must be files of the working folder or
+    samples."""
     if duration_s <= 0:
         raise ValueError("a shift lasts a positive time")
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}; known: {', '.join(MODES)}")
-    found = _read_site(site, root)
-    timeline_path, timeline = _read_timeline(events, root)
+    found = _read_site(site, root, confined)
+    timeline_path, timeline = _read_timeline(events, root, confined)
     happening = timeline_events(timeline, duration_s, seed) if timeline is not None else []
     shift = _Shift(found, duration_s, mode, seed, on_failure, Path(runs_dir), zip_episodes, on_event)
     shift.take_timeline(happening, timeline_path)
@@ -334,13 +337,13 @@ async def run_shift(
             shift.button.release()
 
 
-def _read_timeline(events: Path | str | TimelineFile | None, root: Path | str | None):
+def _read_timeline(events: Path | str | TimelineFile | None, root: Path | str | None, confined: bool = False):
     """The timeline and the file it was read from, if any."""
     if events is None or isinstance(events, TimelineFile):
         return None, events
     try:
-        path = assets.resolve_timeline(events, root)
-    except FileNotFoundError as exc:
+        path = assets.resolve_timeline(events, root, confined)
+    except (FileNotFoundError, assets.OutsideWorkspace) as exc:
         raise TimelineError(str(exc)) from exc
     return path, load_timeline(path)
 

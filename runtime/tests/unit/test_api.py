@@ -288,6 +288,25 @@ def test_a_shift_serves_the_schedule_and_reports_every_episode(tmp_path):
     json.dumps(report.model_dump())
 
 
+def test_a_caller_can_hold_a_site_and_what_it_names_to_the_working_folder(tmp_path):
+    """ADR-0038, for a caller that passes on references it did not write, as the MCP server does."""
+    outside = tmp_path / "yard.yaml"
+    outside.write_text(api.read_scene("yard_outdoor"))
+    work = tmp_path / "work"
+    (work / "sites").mkdir(parents=True)
+    (work / "sites" / "mine.yaml").write_text(
+        f"scene: {outside}\nrobot: go2\ndock: dock\nmissions: {{ patrol: {{ plan: yard_patrol }} }}\n"
+        "triggers: [{ every: 15m, mission: patrol }]\n"
+    )
+    assert api.check_site("mine", work).valid
+    assert api.check_site("mine", work, confined=True).errors == [
+        f"scene: '{outside}' is outside the working folder {work.resolve()}"
+    ]
+    with pytest.raises(api.SiteError, match="is outside the working folder"):
+        api.run_shift("mine", "10m", mode="fake", root=work, confined=True)
+    assert not (work / "runs").exists()
+
+
 def test_a_site_that_cannot_run_is_a_site_error_before_anything_starts(tmp_path):
     (tmp_path / "sites").mkdir()
     (tmp_path / "sites" / "mine.yaml").write_text(
@@ -312,6 +331,8 @@ def test_a_shift_takes_a_timeline_of_what_happens_outside_the_robot(tmp_path):
     assert Path(report.shift_dir).parent == tmp_path / "runs" and (Path(report.shift_dir) / "events.yaml").is_file()
     with pytest.raises(api.TimelineError, match="no timeline 'day'"):
         api.run_shift("yard_shift", "20m", mode="fake", root=tmp_path, events="day")
+    assert api.locate_timeline("night", tmp_path, confined=True) == tmp_path / "events" / "night.yaml"
+    assert api.locate_timeline("yard_alarms", tmp_path, confined=True).name == "yard_alarms.yaml"  # a sample
 
 
 # --- what happened -----------------------------------------------------------------------------------------------
