@@ -143,6 +143,39 @@ async def test_a_site_that_cannot_run_raises_before_a_robot_is_opened(work):
     assert not (work / "runs").exists()
 
 
+async def test_a_confined_site_names_only_files_of_the_working_folder_and_samples(work):
+    """ADR-0038: a caller that passes on a site it did not write holds it, and every file it names, to the working
+    folder. Unconfined, as on the command line, the same site can run."""
+    elsewhere = work.parent / f"{work.name}-elsewhere"
+    elsewhere.mkdir()
+    for folder, name in (("scenes", "site"), ("plans", "round")):
+        (elsewhere / f"{name}.yaml").write_text((work / folder / f"{name}.yaml").read_text())
+    path = site(work, missions={"patrol": {"plan": str(elsewhere / "round.yaml")}, "near": {"plan": "round"}})
+    path.write_text(path.read_text().replace("scene: site", f"scene: {elsewhere / 'site.yaml'}"))
+    assert check_site(path, work).valid
+    check = check_site(path, work, confined=True)
+    assert check.errors == [f"scene: '{elsewhere / 'site.yaml'}' is outside the working folder {work.resolve()}"]
+
+    beside = f"../{elsewhere.name}/round.yaml"
+    path = site(work, missions={"patrol": {"plan": beside}, "near": {"plan": "round"}})
+    assert check_site(path, work, confined=True).errors == [
+        f"missions.patrol: '{beside}' is outside the working folder {work.resolve()}"
+    ]
+
+    outside = elsewhere / "here.yaml"
+    outside.write_text(site(work).read_text())
+    assert check_site(outside, work, confined=True).errors == [
+        f"'{outside}' is outside the working folder {work.resolve()}"
+    ]
+    (elsewhere / "night.yaml").write_text("events: []\n")
+    with pytest.raises(TimelineError, match=r"night\.yaml' is outside the working folder"):
+        await run_shift(site(work), 60, mode="fake", runs_dir=work / "runs", root=work,
+                        events=elsewhere / "night.yaml", confined=True)  # fmt: skip
+    with pytest.raises(SiteError, match="is outside the working folder"):
+        await run_shift(outside, 60, mode="fake", runs_dir=work / "runs", root=work, confined=True)
+    assert not (work / "runs").exists()
+
+
 # --- the schedule ------------------------------------------------------------------------------------------------
 async def test_missions_run_when_due_and_each_leaves_an_episode_that_starts_at_zero(work):
     report = await shift(work, site(work))
