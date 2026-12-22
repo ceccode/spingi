@@ -201,7 +201,7 @@ Safety layers run on the robot's own clock (simulated time in MuJoCo), so a simu
 | [docs/tutorial.md](docs/tutorial.md) | Step by step: read a scene, write a plan, run it from the fake adapter up to realistic sensors, replay it in the viewer, place landmarks, measure it with bench, model your own place |
 | [docs/runtime-spec.md](docs/runtime-spec.md) | Principles, architecture, contracts, execution model, safety layers, testing strategy, milestones |
 | [docs/episode-format.md](docs/episode-format.md) | The episode folder, manifest, trajectory, frames, compatibility rules |
-| [adr/](adr/README.md) | Architecture decisions 0001-0039 and the ones still open |
+| [adr/](adr/README.md) | Architecture decisions 0001-0040 and the ones still open |
 | [runtime/README.md](runtime/README.md) | CLI reference, scenes, plans, skills, episodes, tests, how to add a skill or an adapter |
 | [viewer/README.md](viewer/README.md) | Running, loading episodes, deploying |
 | [SECURITY.md](SECURITY.md) | Threat model and how to report a security or safety problem |
@@ -224,7 +224,7 @@ Conventions: every architectural decision is an ADR, changed by writing a new on
 - **M2** (done): operator console, `spingi bench` with the sim-to-real gate, LeRobot v3.0 export, `wait_for_human`.
 - **M3** (done): LLM planner with structured output, golden episodes replayed on every commit. On the ten golden requests `claude-opus-5-5` scored 10/10, nine at the first attempt.
 - **M4.0** (in progress, no robot needed): perception on real images (AprilTag markers, exercised on MuJoCo frames), the lab safety checklist, the remaining decisions as ADRs, the p95 check of the gate, and a simulator where the robots walk with learned controllers on indoor floors and outdoor ground, with drifting odometry corrected by AprilTag landmarks and a noisy camera, so that plans meet drift, blocked paths and falls before a robot does; episodes can keep what the head camera saw, as a video the viewer plays with the replay.
-- **A2** (in progress, no robot needed): shifts. One robot serves a schedule for hours, with transits between places and a dock to charge on (done, phase 1); an alarm becomes a mission that interrupts the one in progress between two steps (done in simulation, phase 2); live events next.
+- **A2** (in progress, no robot needed): shifts. One robot serves a schedule for hours, with transits between places and a dock to charge on (done, phase 1); an alarm becomes a mission that interrupts the one in progress between two steps (done in simulation, phase 2); a program sends events to a running shift and reads its queue (done in simulation, phase 3).
 - **M4.1** (needs a Go2 and a fenced area): one Unitree adapter on `unitree_sdk2_python`, parametrized by the robot profile, contract tests with the robot connected, sim-to-real gate on `navigate` and `inspect`.
 - **M4.2** (needs a G1): the same adapter and gate on the humanoid, then `pick` and `place` in M5.
 

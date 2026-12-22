@@ -4,7 +4,7 @@ What changed for people who use Spingi, newest first. Decisions and their reason
 
 ## Unreleased
 
-A coding agent checks a site and runs a shift through the MCP server (ADR-0038).
+A coding agent checks a site and runs a shift through the MCP server (ADR-0038). A program sends events to a running shift and reads its queue (ADR-0040).
 
 ### Added
 
@@ -12,8 +12,13 @@ A coding agent checks a site and runs a shift through the MCP server (ADR-0038).
 - **A guide for shifts**, `get_guide` topic `shift`: the site and the timeline formats, how to read the report, what to say to the person. Its examples are run by a test.
 - In the API: `check_site(..., confined=)` and `run_shift(..., confined=)` hold a site and every file it names to the working folder and the samples, for a caller that passes on a site it did not write; `locate_timeline`.
 
+- **Events from a program, while the shift runs.** `spingi shift <site> --events -` takes one JSON line per event on standard input, and `api.EventFeed`, passed as `events` to `run_shift`, takes them from a Python program, from any thread. An event's time is the moment it is posted. A shift that listens runs at the pace of the wall clock, and its report says `live`.
+- **The queue of a shift, as it changes.** The shift's log has a `shift.queue` line at every change, what runs and what waits, and a live shift prints it on the terminal. A line that is not an event is logged as `event.invalid`, with its reason.
+- **A connector in the `shift` guide**: a local webhook that posts a camera's alarms and serves the queue, 47 lines, run by a test.
+
 ### Changed
 
+- An event's text is made inert before `spingi shift` prints it: control characters from outside do not reach the terminal.
 - `episode_summary`, `events` and `frame` find a mission of a shift by its run id. Before, only its folder found it.
 - The `workflow` guide sends an agent to the `shift` guide and the two tools, no longer to `spingi shift` on the command line.
 
