@@ -1,9 +1,13 @@
 """The public Python surface (ADR-0029), used as a program would: by name, with plain data back."""
 
+import asyncio
 import json
 import math
 import re
 import shutil
+import threading
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -421,6 +425,50 @@ def test_the_shift_a_guide_teaches_with_can_run_and_looks_at_every_alarm(tmp_pat
     report = api.run_shift("stock_room", "1h", mode="fake", root=tmp_path, events="door", confined=True)
     assert report.ok and (report.due, report.succeeded + report.interrupted) == (8, 8), report
     assert [(e.outcome, e.looked_at) for e in report.events] == [("answered", "bench")] * 4
+
+
+async def test_the_connector_a_guide_teaches_with_takes_an_alarm_over_http_and_the_robot_looks(tmp_path, monkeypatch):
+    """ADR-0040: the program of the shift guide, as written, in front of the guide's own site. It is the measure of
+    what a program around a shift costs: under fifty lines, where the first one written without it took 233."""
+    api.save_scene("stock_room", yaml_blocks("scene")[0], tmp_path)
+    round_, check, site, _ = yaml_blocks("shift")
+    for name, text in {"plans/check_rack": round_, "plans/check_bench": check, "sites/stock_room": site}.items():
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / f"{name}.yaml").write_text(text)
+    (code,) = re.findall(r"```python\n(.*?)```", api.guide("shift"), re.S)
+    assert len(code.strip().splitlines()) < 50
+    monkeypatch.setenv("CAMERA_TOKEN", "t0ken")
+    connector: dict = {"__name__": "connector"}
+    exec(compile(code, "connector.py", "exec"), connector)  # noqa: S102 - the guide's own text, run as written
+    server = ThreadingHTTPServer(("127.0.0.1", 0), connector["Handler"])
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def call(method: str, body: dict | None = None, token: str = "") -> tuple[int, dict]:
+        http = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        http.request(method, "/", json.dumps(body) if body else None, {"Authorization": f"Bearer {token}"})
+        response = http.getresponse()
+        return response.status, json.loads(response.read())
+
+    try:
+        assert await asyncio.to_thread(call, "GET") == (200, {"running": None, "waiting": []})
+        shift = asyncio.ensure_future(
+            api.arun_shift(
+                "stock_room", 30, mode="fake", root=tmp_path, events=connector["feed"], on_event=connector["seen"]
+            )
+        )
+        assert (await asyncio.to_thread(call, "POST", {"camera": "cam_door"}, "guess"))[0] == 403
+        assert (await asyncio.to_thread(call, "POST", {"room": 1}, "t0ken"))[0] == 400
+        assert await asyncio.to_thread(call, "POST", {"camera": "cam_door"}, "t0ken") == (202, {"queued": True})
+        connector["feed"].close()  # nothing more will come: the shift ends once the alarm is answered
+        report = await shift
+        assert await asyncio.to_thread(call, "GET") == (200, {"running": None, "waiting": []})
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert report.live and report.ok
+    assert [(e.name, e.data, e.outcome, e.looked_at) for e in report.events] == [
+        ("alarm", {"camera": "cam_door"}, "answered", "bench")
+    ]
 
 
 def test_the_scene_a_guide_teaches_with_is_a_scene_without_warnings_and_its_plan_runs_in_it(tmp_path):
