@@ -44,7 +44,7 @@ spingi scenes [--show NAME]
 spingi plans [--show NAME]
 spingi check <scene.yaml> [--plan plan.yaml] [--robot g1|go2] [--strict]
 spingi map <scene.yaml> [--plan plan.yaml] [--out map.png]
-spingi shift <site.yaml> [--for 8h] [--events timeline.yaml] [--mode fake|kinematic|physics|realistic] [--seed K]
+spingi shift <site.yaml> [--for 8h] [--events timeline.yaml|-] [--mode fake|kinematic|physics|realistic] [--seed K]
              [--on-failure abort|skip|retry] [--runs-dir D] [--zip] [--check] [--json] [--quiet]
 spingi sites [--show NAME]
 spingi mcp [--root DIR] [--runs-dir DIR]
@@ -394,6 +394,39 @@ COMPLETED · 21/41 missions succeeded · 20 interrupted · 20/20 events looked a
 
 The sample is twenty alarms, one in each of the first twenty patrols of the yard, at a time and from a camera the seed draws. Gliding, on seeds 0, 1 and 2, all sixty alarms interrupt their patrol and are looked at in the right place: within two minutes at the 95th percentile (median 74 s, p95 94 s, at most 99 s), and no transit leg crosses an obstacle or goes over an edge of the ground the Go2 does not take. Walking (`--mode physics`), over 30 seeds on MuJoCo 4.1.0, 29 shifts get through the sample and 580 of the 581 alarms received are looked at, each in the right place: median 113 s, p95 143 s, at most 445 s. The straight leg home from the loading dock clears every obstacle and leaves the ramp by its side, 25 cm up, so the transit goes by the foot of the ramp instead (ADR-0036): all 373 such walks arrive. The other shift ends at its first alarm: on its way to the door the Go2 tips over past the 10 cm curb, the highest edge its walking takes. Before ADR-0037 nine shifts ended early, eight of them with a foot caught in the ground.
 
+**Events from a program.** While a shift runs, its events can come from a program instead of a timeline (ADR-0040): the bridge to a camera system, a typed command. `--events -` reads one JSON line per event on standard input:
+
+```bash
+uv run spingi shift yard_alarms --events - --for 1h
+```
+
+```
+{"name": "alarm", "data": {"camera": "cam_pump"}}
+```
+
+```
+[0:00:00] queue   running nothing, waiting patrol
+[0:00:00] queue   running patrol, waiting nothing
+[0:00:33] event   alarm            camera=cam_pump
+[0:00:57] queue   running patrol, waiting check_pump
+[0:00:57] mission patrol           PREEMPTED battery 79 %  r-20261222-...
+[0:00:57] queue   running nothing, waiting check_pump
+[0:00:57] queue   running to dock, waiting check_pump
+[0:01:39] transit to dock          SUCCESS  battery 69 %  r-20261222-...
+[0:01:39] queue   running nothing, waiting check_pump
+[0:01:39] queue   running check_pump, waiting nothing
+[0:02:34] mission check_pump       SUCCESS  battery 48 %  r-20261222-...
+[0:02:34] queue   running nothing, waiting nothing
+```
+
+- **Real time.** A shift that listens runs at the pace of the wall clock, as a robot does: an event has no place in a wait that passes at once. Its report says `live`, and it cannot be run again with the same result: measure with a timeline. The simulator keeps the pace while the robot stands and falls behind while it moves, by 14 % gliding and 20 % walking on a laptop: it sleeps a tick's length on top of computing it. The times of a shift are the robot's, so a time to a look read on a wall clock is that much longer.
+- **The event's time** is the moment it arrives, so the measure still counts from the event to the first look. A standing robot takes it in within half a second, a walking one at the end of its step.
+- **The queue** is printed at every change, what runs and what waits, and the shift's log holds it as `shift.queue`. A line that is not an event is printed and logged with its reason, and stops nothing.
+- **The end.** The shift ends when its time is over, when the input ends and nothing else is due, or at Ctrl+C.
+- **No port, no sender check.** The runtime listens on standard input and nowhere else. Who may send an event is for the program in front of it to decide.
+
+From Python the same door is an `api.EventFeed` ([below](#from-a-program-of-your-own)).
+
 ## Export to LeRobot
 
 `spingi export lerobot` turns episodes into a LeRobotDataset v3.0 folder (ADR-0009): `meta/info.json`, `meta/stats.json`, `meta/tasks.parquet`, `meta/episodes/…parquet`, `data/…parquet`. Each frame, at 10 Hz, has `observation.state` and `action` as base x, y, yaw and gripper state (the action is the next state), the plan description as the task, and `next.done` / `next.success` from the outcome. Camera images are not exported yet: the frames the runtime takes come one per inspection, not at a fixed rate; the head camera's video of `--camera-video` is at a fixed rate and is what a later version will export. `robot_type` in `info.json` is the profile of the episodes; episodes of different robots are refused in one dataset. Checked against lerobot 0.6.1: the exported folder loads with `LeRobotDataset(repo_id, root=...)`. Folders without a `manifest.json` are refused, as are trajectories that end outside 0 to 24 hours. Requires the `export` extra (pandas, pyarrow), installed by `make setup`.
@@ -449,7 +482,7 @@ print(report.summary.viewer)          # how to open the run in the viewer
 | `run(plan, scene, robot=, mode=, ...)`, `arun(...)` | One run: its status, its episode, a summary with every step, the timeline, the metrics and the frames |
 | `bench(plan, scene, runs=, ...)`, `abench(...)` | Many runs and the sim-to-real gate: `report.passed` |
 | `sites()`, `read_site(name)`, `check_site(site, confined=)`, `site_schema()` | What a shift serves, and whether it can run; `confined` holds the site and the files it names to the working folder and the samples |
-| `run_shift(site, duration, mode=, events=, ...)`, `arun_shift(...)` | One robot serving a site's schedule and the events of a timeline: every mission and transit, every event and when the robot looked at its place, the charges, the totals |
+| `run_shift(site, duration, mode=, events=, ...)`, `arun_shift(...)` | One robot serving a site's schedule and the events of a timeline, or of an `EventFeed` a program posts to while the shift runs: every mission and transit, every event and when the robot looked at its place, the charges, the totals |
 | `episodes()`, `episode_summary(run)`, `events(run, kinds=, offset=, limit=)`, `frame(run, ref)` | What happened in a run, by run id, `latest` or folder; a mission of a shift by its run id too |
 
 `mode` says how close to the real robot the run is: `fake` (the in-memory robot, the default of `run`), `kinematic` (MuJoCo, the base glides), `physics` (the robot walks), `realistic` (walking with drifting odometry, a noisy camera and tags read from frames). A scene or a plan is named as on the command line; a plan can also be a mapping or a `TaskPlan`. A step that needs a person gets `on_failure` (`abort` by default) as the answer. Nothing is printed, and what cannot start raises before a run folder is made: `api.PlanError`, `api.SceneError`, `api.UnknownSample`, `ValueError`. In a program with an event loop use `arun` and `abench`; cancelling the task stops the robot, ends the run as aborted and still writes the episode.
@@ -469,6 +502,25 @@ spingi run yard_patrol --scene yard_outdoor --robot go2 --adapter sim --zip --js
 ```bash
 uv run --with "spingi[sim]" python my_service.py
 ```
+
+A service that sends events to a robot on duty, instead of starting runs, posts them to a shift (ADR-0040). The feed takes them from any thread, the one of a webhook handler too, and `on_event` gets every line of the shift's log, the queue at every change among them:
+
+```python
+from spingi import api
+
+feed = api.EventFeed()
+
+
+def seen(event):
+    if event.kind == "shift.queue":
+        print(event.data["running"], event.data["waiting"])
+
+
+# in the thread that hears the camera system: feed.post("alarm", camera="cam_pump")
+report = api.run_shift("yard_alarms", "8h", events=feed, on_event=seen)   # real time; Ctrl+C ends it, report written
+```
+
+The `shift` guide (`spingi/guides/shift.md`, or `get_guide` topic `shift` through the MCP server) has a whole connector, a local webhook with a token that posts a camera's alarms and serves the queue, in 47 lines.
 
 ## MCP server
 
