@@ -1,5 +1,6 @@
 """The command line as a person uses it: which session each command asks for, what it prints, its exit code."""
 
+import io
 import json
 import shutil
 from pathlib import Path
@@ -253,6 +254,39 @@ def test_shift_on_the_alarms_sample_shows_the_patrol_an_alarm_interrupted(tmp_pa
         ("mission", "check_dock_b", "SUCCESS"),
     ]
     assert lines[-2].startswith("COMPLETED · 2/4 missions succeeded · 2 interrupted · 2/2 events looked at: median ")
+
+
+def test_shift_listens_on_standard_input_and_prints_its_queue(tmp_path, capsys, monkeypatch):
+    """ADR-0040: `--events -` takes one JSON line per event while the shift runs. The end of the input closes the
+    feed, and with the next patrol past the shift's time nothing else is to come."""
+    lines = [
+        '{"name": "alarm", "data": {"camera": "cam_pump"}}',
+        "open the gate",
+        '{"name": "alarm", "data": {"camera": "cam_\\u001b[2Jroof"}}',  # an escape that would clear the terminal
+    ]
+    monkeypatch.setattr("sys.stdin", io.StringIO("\n".join(lines) + "\n"))
+    args = ["shift", "yard_alarms", "--events", "-", "--for", "30s", "--mode", "fake", "--runs-dir", str(tmp_path)]
+    assert main(args) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    printed = [line.split("] ", 1)[1] for line in out.strip().splitlines()[:-3]]
+    assert printed[:5] == [
+        "event   NOT AN EVENT     Expecting value: line 1 column 1 (char 0): open the gate",
+        "event   alarm            camera=cam_pump",
+        "event   alarm            camera=cam_?[2Jroof",
+        "queue   running nothing, waiting check_pump, patrol",
+        "queue   running check_pump, waiting patrol",
+    ]
+    assert printed[-1] == "queue   running nothing, waiting nothing"
+    assert out.strip().splitlines()[-2].startswith("COMPLETED · 2/2 missions succeeded · 1/2 events looked at")
+    (report,) = tmp_path.glob("s-*/shift.json")
+    saved = json.loads(report.read_text())
+    assert saved["live"] is True and [e["outcome"] for e in saved["events"]] == ["answered", "unmatched"]
+
+
+def test_shift_on_a_timeline_does_not_print_its_queue(tmp_path, capsys):
+    assert main(["shift", "yard_shift", "--for", "20m", "--mode", "fake", "--runs-dir", str(tmp_path)]) == 0
+    assert " queue " not in capsys.readouterr().out
 
 
 def test_scenes_and_plans_list_the_samples_and_print_one(capsys):
