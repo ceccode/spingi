@@ -13,7 +13,7 @@
   spingi plans [--show NAME]
   spingi check <scene.yaml> [--plan plan.yaml] [--robot R] [--strict]
   spingi map <scene.yaml> [--plan plan.yaml] [--out map.png]
-  spingi shift <site.yaml> [--for 8h] [--events FILE] [--mode fake|kinematic|physics|realistic] [--check] ...
+  spingi shift <site.yaml> [--for 8h] [--events FILE|-] [--mode fake|kinematic|physics|realistic] [--check] ...
   spingi sites [--show NAME]
   spingi mcp [--root DIR] [--runs-dir DIR]                             (needs the mcp extra)
   spingi --version
@@ -53,6 +53,7 @@ from spingi.skills import default_registry
 
 ROBOTS = sorted(PROFILES)
 PLAN_HELP = "a plan file, or the name of a sample (spingi plans)"
+LIVE = "-"  # `shift --events -`: events posted on standard input while the shift runs
 SCENE_HELP = f"a scene file, or the name of a sample (spingi scenes); default: {DEFAULT_SCENE}"
 ADAPTER_HELP = (
     "fake: in-memory robot, instant moves, no physics; its camera sees objects within 3 m and 40 degrees either side "
@@ -199,9 +200,10 @@ def _parser() -> argparse.ArgumentParser:
     shift.add_argument("--mode", choices=list(MODES), default="kinematic", help="how close to the real robot")
     shift.add_argument(
         "--events",
-        type=_timeline_ref,
+        type=_events_ref,
         help="a timeline of what happens outside the robot, alarms, for the triggers that wait for them (ADR-0035): "
-        "a file, or a name of events/ or of the samples",
+        "a file, or a name of events/ or of the samples. Or -: events as they happen, one JSON line each on standard "
+        'input, {"name": "alarm", "data": {"camera": "cam_door"}}; the shift then runs in real time (ADR-0040)',
     )
     shift.add_argument("--seed", type=int, default=0, help="for a walking robot, and for the times a timeline draws")
     shift.add_argument(
@@ -239,6 +241,11 @@ def _site_ref(value: str) -> Path:
 
 def _timeline_ref(value: str) -> Path:
     return _sample_or_file(resolve_timeline, value)
+
+
+def _events_ref(value: str) -> Path | str:
+    """A timeline, or `-` for events posted on standard input while the shift runs."""
+    return LIVE if value == LIVE else _timeline_ref(value)
 
 
 def _sample_or_file(resolve, value: str) -> Path:
@@ -470,7 +477,10 @@ def _check(args) -> int:
 
 
 async def _shift(args) -> int:
-    """`spingi shift`: one line per mission and transit as they end, then the summary; or the check, or JSON."""
+    """`spingi shift`: one line per mission and transit as they end, then the summary; or the check, or JSON. A
+    shift that listens on standard input also prints its queue at every change."""
+    from spingi.console.terminal import safe
+    from spingi.feed import EventFeed
     from spingi.shift import PREEMPTED, run_shift
     from spingi.sites import SiteError, seconds
     from spingi.timeline import TimelineError
@@ -498,8 +508,21 @@ async def _shift(args) -> int:
                   f"battery {d['battery_pct']:.0f} %  {d['run']}", flush=True)  # fmt: skip
         elif event.kind == "event.received" and not args.quiet:
             data = " ".join(f"{key}={value}" for key, value in d["data"].items())
-            print(f"[{_clock(d['at_s'])}] event   {d['name']:<16} {data}", flush=True)
+            print(f"[{_clock(d['at_s'])}] event   {d['name']:<16} {safe(data)}", flush=True)
+        elif event.kind == "event.invalid" and not args.quiet:
+            print(f"[{_clock(d['sim_t'])}] event   NOT AN EVENT     {safe(d['reason'])}: {safe(d['line'])}", flush=True)
+        elif event.kind == "shift.queue" and feed is not None and not args.quiet:
+            running = "nothing"
+            if d["running"] is not None:
+                name = d["running"]["mission"]
+                running = name if d["running"]["episode"] == "mission" else f"to {name}"
+            waiting = ", ".join(entry["mission"] for entry in d["waiting"]) or "nothing"
+            print(f"[{_clock(d['sim_t'])}] queue   running {running}, waiting {waiting}", flush=True)
 
+    feed = None
+    if args.events == LIVE:
+        feed = EventFeed()
+        feed.read_lines(sys.stdin)
     try:
         report = await run_shift(
             args.site,
@@ -511,7 +534,7 @@ async def _shift(args) -> int:
             zip_episodes=args.zip,
             on_event=None if args.json else say,
             stop_button=True,
-            events=args.events,
+            events=feed if feed is not None else args.events,
         )
     except (SiteError, TimelineError) as exc:
         status = "invalid_site" if isinstance(exc, SiteError) else "invalid_events"
