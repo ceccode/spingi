@@ -4,9 +4,10 @@ The robot is opened once (`session.open_robot`). Every mission is a validated pl
 and leaves its own episode, with times counted from its start, exactly like a run. Between missions the robot goes
 back to its dock and waits there, charging, until the next one is due.
 
-A mission is due by a schedule or by an event from outside the robot, an alarm, which in simulation comes from a
-timeline (`spingi.timeline`). The queue goes by priority, then by arrival. A waiting mission of higher priority
-interrupts the running one between two steps, never inside one: the run ends as aborted with the reason
+A mission is due by a schedule or by an event from outside the robot, an alarm. Events come from a timeline
+(`spingi.timeline`), written in advance so that the shift can be run again, or from a feed a program posts to while
+the shift runs (`spingi.feed`, ADR-0040). The queue goes by priority, then by arrival. A waiting mission of higher
+priority interrupts the running one between two steps, never inside one: the run ends as aborted with the reason
 `preempted`. An interrupted mission of the schedule is not resumed, the next one on the schedule replaces it; any
 other goes back in the queue, from its start.
 
@@ -15,11 +16,13 @@ elsewhere is first brought there by a transit, a plan with one `navigate` over s
 obstacles and go over no edge of the ground higher than the robot's walking takes (`spingi.places`, ADR-0036),
 validated and recorded like any other. A mission starts only if the battery, less what
 the mission and the walk back to the dock are expected to take, stays above the site's floor; otherwise the robot
-charges first. The time is the robot's: simulated time in simulation, so eight hours pass in minutes.
+charges first. The time is the robot's: simulated time in simulation, so eight hours pass in minutes. A shift that
+listens to a feed runs at the pace of the wall clock instead, as a robot does: an event has no place in a wait that
+passes at once.
 
 A shift leaves `runs/<shift id>/`: `shift.json` (the report: every mission, transit and event, and how long the
-robot took from an event to its first look), `shift.jsonl` (the shift's own log), a copy of the site and of the
-timeline, the plans of its transits, and one episode folder per mission or transit.
+robot took from an event to its first look), `shift.jsonl` (the shift's own log, with the queue at every change), a
+copy of the site and of the timeline, the plans of its transits, and one episode folder per mission or transit.
 """
 
 from __future__ import annotations
@@ -45,6 +48,7 @@ from spingi.core.events import Event, EventLog
 from spingi.core.human import ScriptedHuman
 from spingi.core.plan import PlanError, Step, TaskPlan, load_plan, validate_plan
 from spingi.core.types import Pose2D
+from spingi.feed import EventFeed
 from spingi.metrics import percentile
 from spingi.places import at_location, length, start_location, way
 from spingi.robots import get_profile
@@ -73,6 +77,7 @@ TRANSIT_PREFIX = "transit_to_"
 TIME_EPS_S = 1e-6  # simulated time is a sum of steps: a mission due at 1800 s is due at 1799.9999999 s too
 PREEMPTED = "preempted"  # the reason of a run that gave way to a mission of higher priority (ADR-0035)
 LOOK_SKILL = "inspect"  # the step that looks at a place: its first success is the answer to an event
+LIVE_SLICE_S = 0.5  # a shift that listens waits in slices of this: how long an event can wait for a standing robot
 EpisodeKind = Literal["mission", "transit"]
 Cause = Literal["schedule", "event"]
 EventOutcome = Literal["answered", "no_look", "waiting", "refused", "unmatched"]
@@ -257,6 +262,9 @@ class ShiftReport(BaseModel):
     robot: str
     mode: str
     seed: int
+    live: bool = Field(
+        default=False, description="its events came from a feed, at the pace of the wall clock: it cannot be run again"
+    )
     status: ShiftStatus
     reason: str = ""
     duration_s: float = Field(description="how long missions could start for")
@@ -308,23 +316,25 @@ async def run_shift(
     zip_episodes: bool = False,
     on_event: Callable[[Event], None] | None = None,
     stop_button: bool = False,
-    events: Path | str | TimelineFile | None = None,
+    events: Path | str | TimelineFile | EventFeed | None = None,
     confined: bool = False,
 ) -> ShiftReport:
     """Serves the site's triggers for `duration_s` of robot time and returns the report. `events` is the timeline of
-    what happens outside the robot during the shift, with `seed` for the times it draws. A site that cannot run
-    raises `SiteError`, a file that is not a timeline `TimelineError`, both before a robot is opened. `stop_button`:
-    Ctrl+C e-stops the robot and ends the shift; a program without a terminal cancels the task instead, with the
-    same result. `confined`: the site, what it names and the timeline must be files of the working folder or
-    samples."""
+    what happens outside the robot during the shift, with `seed` for the times it draws, or a feed a program posts
+    to while the shift runs: the shift then runs at the pace of the wall clock and ends when its time is over, or
+    when the feed is closed and nothing else is to come. A site that cannot run raises `SiteError`, a file that is
+    not a timeline `TimelineError`, both before a robot is opened. `stop_button`: Ctrl+C e-stops the robot and ends
+    the shift; a program without a terminal cancels the task instead, with the same result. `confined`: the site,
+    what it names and the timeline must be files of the working folder or samples."""
     if duration_s <= 0:
         raise ValueError("a shift lasts a positive time")
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}; known: {', '.join(MODES)}")
     found = _read_site(site, root, confined)
-    timeline_path, timeline = _read_timeline(events, root, confined)
+    feed = events if isinstance(events, EventFeed) else None
+    timeline_path, timeline = (None, None) if feed is not None else _read_timeline(events, root, confined)
     happening = timeline_events(timeline, duration_s, seed) if timeline is not None else []
-    shift = _Shift(found, duration_s, mode, seed, on_failure, Path(runs_dir), zip_episodes, on_event)
+    shift = _Shift(found, duration_s, mode, seed, on_failure, Path(runs_dir), zip_episodes, on_event, feed)
     shift.take_timeline(happening, timeline_path)
     task = asyncio.ensure_future(shift.serve())
     if stop_button:
@@ -394,12 +404,14 @@ class _Shift:
         runs_dir: Path,
         zip_episodes: bool,
         on_event: Callable[[Event], None] | None,
+        feed: EventFeed | None = None,
     ) -> None:
         self.site = site
         self.duration_s = duration_s
         self.mode = mode
         self.seed = seed
         self.on_failure = on_failure
+        self.feed = feed
         self.id = new_shift_id()
         self.dir = runs_dir / self.id
         self.dir.mkdir(parents=True, exist_ok=False)
@@ -411,12 +423,15 @@ class _Shift:
             runs_dir=self.dir,
             seed=seed,
             zip_episode=zip_episodes,
+            realtime=feed is not None,
             **MODES[mode],
         )
         self.state = load_world(site.scene_path)
-        self.robot: OpenRobot = open_robot(self.cfg, self.state, record_dir=None, log=None, simulated_time=True)
+        self.robot: OpenRobot = open_robot(self.cfg, self.state, record_dir=None, log=None, simulated_time=feed is None)
         adapter = self.robot.adapter
         self._t0 = adapter.clock.now()
+        if feed is not None:
+            feed.clock = self.now  # an event's time is the robot's when it is posted, not when it is taken in
         self.log = EventLog(run_id=self.id, path=self.dir / "shift.jsonl", sim_clock=self.now)
         if on_event is not None:
             self.log.subscribe(on_event)
@@ -430,12 +445,15 @@ class _Shift:
         self.timeline: list[ExternalEvent] = []  # what is still to happen outside the robot, in order of time
         self.timeline_path: Path | None = None
         self.records: dict[str, EventRecord] = {}
+        self.running: dict[str, str] | None = None  # the episode in progress, for the queue the log tells
+        self._told: dict[str, Any] | None = None
         self.episodes: list[EpisodeRun] = []
         self.charges: list[Charge] = []
         self.due = self.merged = 0
         self.battery_min = 100.0
         self.walked_m = 0.0
         self._seq = 0
+        self._posted = 0  # events taken from the feed: their ids go e1, e2, ... in order of arrival
         self._started_wall = time.perf_counter()
 
     def now(self) -> float:
@@ -456,7 +474,9 @@ class _Shift:
         self.log.emit(
             "shift.start", site=str(self.site.path or ""), duration_s=self.duration_s, mode=self.mode,
             start=self.site.start, dock=self.site.dock, seed=self.seed, events=len(self.timeline),
+            live=self.feed is not None,
         )  # fmt: skip
+        end = self.duration_s
         try:
             while True:
                 self._take_in()
@@ -476,7 +496,12 @@ class _Shift:
                 if self._halted():
                     continue
                 upcoming = self._next_arrival()
-                if upcoming is None or upcoming >= self.duration_s or self.now() >= self.duration_s:
+                if self._listening():  # an event can arrive at any time: the wait goes to the end of the shift
+                    if self.now() >= end - TIME_EPS_S:
+                        break
+                    await self._wait(min(end, upcoming if upcoming is not None else end) - self.now())
+                    continue
+                if upcoming is None or upcoming >= end or self.now() >= end:
                     break
                 await self._wait(upcoming - self.now())
         except asyncio.CancelledError:
@@ -486,6 +511,8 @@ class _Shift:
             with contextlib.suppress(Exception):
                 await self.robot.adapter.stop()
         finally:
+            if self.feed is not None:
+                self.feed.clock = None
             with contextlib.suppress(Exception):
                 self.robot.adapter.close()
         for entry in sorted(self.queue, key=_Due.order):
@@ -515,6 +542,33 @@ class _Shift:
                 self.log.emit("mission.due", mission=trigger.mission, due_s=round(due_s, 3), priority=priority)
         while self.timeline and self.timeline[0].at_s <= now + TIME_EPS_S:
             self._receive(self.timeline.pop(0))
+        if self.feed is not None:
+            for line, problem in self.feed.take_invalid():
+                self.log.emit("event.invalid", line=line, reason=problem)
+            for arrival in self.feed.take():
+                self._posted += 1
+                at_s = now if arrival.at_s is None else min(arrival.at_s, now)  # one posted before the shift: now
+                self._receive(
+                    ExternalEvent(id=f"e{self._posted}", name=arrival.name, at_s=round(at_s, 3), data=arrival.data)
+                )
+        self._tell()
+
+    def _listening(self) -> bool:
+        """A feed that can still bring an event, or holds one not taken in yet."""
+        return self.feed is not None and (not self.feed.closed or self.feed.pending())
+
+    def _tell(self) -> None:
+        """The queue as it stands, in the shift's log, when it changed: what runs and what waits, most urgent first.
+        What a console shows and what a program that sends events reads."""
+        waiting = [
+            {"mission": e.mission, "priority": e.priority, "due_s": round(e.due_s, 3), "cause": e.cause,
+             "events": list(e.events)}
+            for e in sorted(self.queue, key=_Due.order)
+        ]  # fmt: skip
+        told = {"running": self.running, "waiting": waiting}
+        if told != self._told:
+            self._told = told
+            self.log.emit("shift.queue", **told)
 
     def _receive(self, event: ExternalEvent) -> None:
         """An event becomes the mission of the first trigger that waits for it; with none, it is recorded and left."""
@@ -674,7 +728,8 @@ class _Shift:
         return way(self.site.scene, pose, place, self.robot.profile.max_step_m)
 
     async def _wait(self, seconds: float) -> None:
-        """Waits, charging if on the dock, with a safety monitor watching on the shift's log."""
+        """Waits, charging if on the dock, with a safety monitor watching on the shift's log. A shift that listens
+        waits in slices and stops at the first one that finds something posted."""
         if seconds <= TIME_EPS_S:
             return
         adapter = self.robot.adapter
@@ -683,7 +738,14 @@ class _Shift:
         monitor = SafetyMonitor(adapter, self.log, self.limits, period_s=MONITOR_PERIOD_S)
         await monitor.start()
         try:
-            await adapter.wait(seconds, charging=docked)
+            if self.feed is None:
+                await adapter.wait(seconds, charging=docked)
+            else:
+                left = seconds
+                while left > TIME_EPS_S and not self.feed.pending():
+                    step = min(left, LIVE_SLICE_S)
+                    await adapter.wait(step, charging=docked)
+                    left -= step
         finally:
             await monitor.stop()
         after = await adapter.get_battery()
@@ -723,6 +785,8 @@ class _Shift:
         start_s = self.now()
         self.log.emit("mission.start", episode=kind, mission=name, plan_id=plan.id, run=run_id,
                       **({"due_s": round(due_s, 3)} if due_s is not None else {}))  # fmt: skip
+        self.running = {"episode": kind, "mission": name, "run": run_id}
+        self._tell()
         cfg = dataclasses.replace(self.cfg, plan=path)
         human = ScriptedHuman(default=self.on_failure)
         status, steps, final = await run_plan(
@@ -757,6 +821,8 @@ class _Shift:
             self._answer(entry, run, _first_look(log.events))
         self.log.emit("mission.end", episode=kind, mission=name, run=run_id, status=status, reason=reason,
                       battery_pct=run.battery_end_pct)  # fmt: skip
+        self.running = None
+        self._tell()
         return run
 
     def _answer(self, entry: _Due, run: EpisodeRun, look: tuple[float, str] | None) -> None:
@@ -803,6 +869,7 @@ class _Shift:
             robot=self.robot.profile.name,
             mode=self.mode,
             seed=self.seed,
+            live=self.feed is not None,
             status=status,
             reason=reason,
             duration_s=self.duration_s,

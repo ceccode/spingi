@@ -40,6 +40,7 @@ from spingi.core.human import ScriptedHuman
 from spingi.core.plan import PlanError, TaskPlan, load_plan, parse_plan, validate_plan
 from spingi.core.types import NAME_PATTERN
 from spingi.episode import read_manifest
+from spingi.feed import EventFeed
 from spingi.metrics import BenchReport, RunMetrics, run_metrics
 from spingi.planner.schema import plan_schema as _plan_schema
 from spingi.robots import DEFAULT_ROBOT, PROFILES, RobotProfile, get_profile
@@ -64,6 +65,7 @@ __all__ = [
     "VIEWER_URL",
     "BenchReport",
     "EpisodeSummary",
+    "EventFeed",
     "EventPage",
     "Mode",
     "OutsideWorkspace",
@@ -502,19 +504,21 @@ async def arun_shift(
     runs_dir: Path | str | None = None,
     root: Path | str | None = None,
     on_event: Callable[[Event], None] | None = None,
-    events: Path | str | None = None,
+    events: Path | str | EventFeed | None = None,
     confined: bool = False,
 ) -> ShiftReport:
     """One robot serves the site's triggers for `duration` of robot time (seconds, or `90m`, `8h`): every mission a
     validated plan with its own episode, the robot back on its dock to charge in between. `events` is a timeline of
     what happens outside the robot during the shift (a file, a name of the working folder's `events/`, or a sample;
     ADR-0035): an event a trigger waits for becomes a mission, and one of higher priority interrupts the mission in
-    progress between two steps. The times a timeline draws come from `seed`. A site that cannot run raises
-    `SiteError`, a file that is not a timeline `TimelineError`, before a robot is opened. The report and the
-    episodes go to `runs/<shift id>/`. `on_event` is called with each line of the shift's log (a mission due,
-    started, interrupted, ended; an event received; a charge). Canceling the task stops the robot and still writes
-    the report. `confined` holds the site, what it names and the timeline to the working folder and the samples, as
-    in `check_site`."""
+    progress between two steps. The times a timeline draws come from `seed`. `events` can instead be an `EventFeed`
+    the caller posts to while the shift runs, from any thread (ADR-0040): the shift then runs at the pace of the
+    wall clock, and ends when its time is over or when the feed is closed and nothing else is to come. A site that
+    cannot run raises `SiteError`, a file that is not a timeline `TimelineError`, before a robot is opened. The
+    report and the episodes go to `runs/<shift id>/`. `on_event` is called with each line of the shift's log (a
+    mission due, started, interrupted, ended; an event received; a charge; `shift.queue`, what runs and what waits,
+    at every change). Canceling the task stops the robot and still writes the report. `confined` holds the site,
+    what it names and the timeline to the working folder and the samples, as in `check_site`."""
     return await _run_shift(
         site,
         seconds(duration),

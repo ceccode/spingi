@@ -3,6 +3,7 @@ Hours pass in a fraction of a second: the fake's clock is its time as if it walk
 
 import asyncio
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ import yaml
 
 from spingi.adapters.fake import FakeAdapter
 from spingi.core.events import EventLog
+from spingi.feed import EventFeed
 from spingi.shift import ENERGY_MARGIN, check_site, run_shift
 from spingi.sites import SiteError
 from spingi.timeline import TimelineError, parse_timeline
@@ -662,3 +664,115 @@ async def test_twenty_alarms_during_the_patrols_of_the_yard_are_each_looked_at_i
     assert report.to_look_median_s <= report.to_look_p95_s <= 120.0
     assert report.transits >= 15 and transit_legs_not_to_walk(report) == []
     assert report.battery_min_pct > report.floor_pct
+
+
+# --- live: events a program posts while the shift runs (ADR-0040) ------------------------------------------------
+# A shift that listens runs at the pace of the wall clock. The fake walks at once, so these last a moment of real
+# time: what is checked is where an event enters the loop, not how long the robot takes.
+ONLY_ALARMS = ALARM_TRIGGERS[1:]
+
+
+async def live(work: Path, path: Path, feed: EventFeed, seconds: float = 5.0, on_event=None):
+    return await run_shift(
+        path, seconds, mode="fake", runs_dir=work / "runs", root=work, events=feed, on_event=on_event
+    )  # fmt: skip
+
+
+def ran(report) -> list[tuple]:
+    return [(e.kind, e.mission, e.status) for e in report.episodes]
+
+
+async def test_an_event_posted_to_a_standing_robot_ends_its_wait_and_becomes_a_mission(work, monkeypatch):
+    monkeypatch.setattr("spingi.shift.LIVE_SLICE_S", 0.05)
+    feed = EventFeed()
+    posting = threading.Timer(0.2, feed.post, args=("alarm",), kwargs={"camera": "cam_gate"})  # another thread
+    posting.start()
+    report = await live(
+        work,
+        alarm_site(work, triggers=ONLY_ALARMS),
+        feed,
+        on_event=lambda e: feed.close() if e.kind == "mission.end" else None,  # nothing more will come
+    )
+    assert (report.live, report.status, report.ok) == (True, "completed", True)
+    assert ran(report) == [("mission", "check_gate", "success")]
+    (event,) = report.events
+    assert (event.id, event.name, event.data) == ("e1", "alarm", {"camera": "cam_gate"})
+    assert (event.mission, event.outcome, event.looked_at) == ("check_gate", "answered", "gate")
+    assert 0.15 < event.at_s <= event.received_s < event.at_s + 1.0  # its time is when it was posted
+    assert report.episodes[0].due_s == event.at_s and report.ended_s < 4.0  # the closed feed ended the shift
+    assert feed.clock is None  # the shift is over: the feed no longer takes its time
+
+
+async def test_an_event_posted_during_a_patrol_interrupts_it_between_two_steps(work, monkeypatch):
+    feed, walk_to, posted = EventFeed(), FakeAdapter.walk_to, []
+
+    async def walk_and_post(self, pose, max_speed):
+        if not posted:
+            posted.append(feed.post("alarm", camera="cam_gate"))  # while the patrol walks its first leg
+        await walk_to(self, pose, max_speed)
+
+    monkeypatch.setattr(FakeAdapter, "walk_to", walk_and_post)
+    report = await live(
+        work,
+        alarm_site(work),
+        feed,
+        on_event=lambda e: feed.close() if e.kind == "mission.end" and e.data["mission"] == "check_gate" else None,
+    )
+    assert ran(report) == [
+        ("mission", "patrol", "aborted"),
+        ("transit", "base", "success"),
+        ("mission", "check_gate", "success"),
+    ]
+    patrol = report.episodes[0]
+    assert (patrol.reason, patrol.interrupted_by) == ("preempted", "check_gate")
+    manifest = json.loads((Path(patrol.episode_dir) / "manifest.json").read_text())
+    assert (manifest["steps_completed"], manifest["steps_total"]) == (1, 4)
+    assert report.events[0].outcome == "answered" and (report.interrupted, report.failed) == (1, 0)
+    queues = [e.data for e in shift_log(report) if e.kind == "shift.queue"]
+    assert [(q["running"] and q["running"]["mission"], [w["mission"] for w in q["waiting"]]) for q in queues] == [
+        (None, ["patrol"]),
+        ("patrol", []),
+        ("patrol", ["check_gate"]),
+        (None, ["check_gate"]),
+        ("base", ["check_gate"]),  # the transit back to where missions begin
+        (None, ["check_gate"]),
+        ("check_gate", []),
+        (None, []),
+    ]
+    assert queues[2]["waiting"] == [
+        {"mission": "check_gate", "priority": 5, "due_s": report.events[0].at_s, "cause": "event", "events": ["e1"]}
+    ]
+    assert queues[4]["running"] == {"episode": "transit", "mission": "base", "run": report.episodes[1].run_id}
+
+
+async def test_a_line_that_is_not_an_event_and_an_event_no_trigger_waits_for_are_recorded(work):
+    feed = EventFeed()
+    feed.read_lines(['{"name": "alarm", "data": {"camera": "cam_roof"}}\n', "open the gate\n"]).join(timeout=5)
+    report = await live(work, alarm_site(work, triggers=ONLY_ALARMS), feed)
+    assert (report.status, report.started, report.ok) == ("completed", 0, True)
+    (event,) = report.events  # posted before the shift listened: it happened when the shift took it in
+    assert (event.outcome, event.reason) == ("unmatched", "no trigger of the site waits for it")
+    assert event.at_s == event.received_s < 1.0
+    (invalid,) = [e.data for e in shift_log(report) if e.kind == "event.invalid"]
+    assert invalid["line"] == "open the gate" and invalid["reason"].startswith("Expecting value")
+    assert report.ended_s < 2.0  # the end of the lines closed the feed, and nothing else was to come
+
+
+async def test_a_shift_that_listens_waits_to_the_end_of_its_time(work, monkeypatch):
+    monkeypatch.setattr("spingi.shift.LIVE_SLICE_S", 0.05)
+    report = await live(work, alarm_site(work, triggers=ONLY_ALARMS), EventFeed(), seconds=0.4)
+    assert (report.status, report.started, report.events, report.ok) == ("completed", 0, [], True)
+    assert 0.4 <= report.ended_s < 3.0 and report.live
+    start = shift_log(report)[0]
+    assert start.kind == "shift.start" and start.data["live"] is True
+
+
+async def test_a_shift_on_a_timeline_tells_its_queue_too_and_is_not_live(work):
+    report = await alarms(work, alarm_site(work), [alarm(30, "cam_gate")])
+    queues = [e.data for e in shift_log(report) if e.kind == "shift.queue"]
+    assert queues[0] == {
+        "sim_t": 0.0,
+        "running": None,
+        "waiting": [{"mission": "patrol", "priority": 1, "due_s": 0.0, "cause": "schedule", "events": []}],
+    }
+    assert queues[-1]["running"] is None and queues[-1]["waiting"] == [] and report.live is False
