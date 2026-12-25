@@ -2,6 +2,7 @@
 Hours pass in a fraction of a second: the fake's clock is its time as if it walked, and waiting moves it."""
 
 import asyncio
+import itertools
 import json
 import threading
 from pathlib import Path
@@ -12,7 +13,7 @@ import yaml
 from spingi.adapters.fake import FakeAdapter
 from spingi.core.events import EventLog
 from spingi.feed import EventFeed
-from spingi.shift import ENERGY_MARGIN, check_site, run_shift
+from spingi.shift import ENERGY_MARGIN, _Shift, check_site, run_shift
 from spingi.sites import SiteError
 from spingi.timeline import TimelineError, parse_timeline
 from tests.conftest import transit_legs_not_to_walk
@@ -745,7 +746,10 @@ async def test_an_event_posted_during_a_patrol_interrupts_it_between_two_steps(w
     assert queues[4]["running"] == {"episode": "transit", "mission": "base", "run": report.episodes[1].run_id}
 
 
-async def test_a_line_that_is_not_an_event_and_an_event_no_trigger_waits_for_are_recorded(work):
+async def test_a_line_that_is_not_an_event_and_an_event_no_trigger_waits_for_are_recorded(work, monkeypatch):
+    now, reads = _Shift.now, itertools.count()
+    # a clock that has moved at every reading, as a slow machine's does between two of them
+    monkeypatch.setattr(_Shift, "now", lambda self: now(self) + next(reads) * 1e-3)
     feed = EventFeed()
     feed.read_lines(['{"name": "alarm", "data": {"camera": "cam_roof"}}\n', "open the gate\n"]).join(timeout=5)
     report = await live(work, alarm_site(work, triggers=ONLY_ALARMS), feed)
