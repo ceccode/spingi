@@ -1,6 +1,6 @@
 # 0040: A shift takes events from a program while it runs, at the pace of the wall clock
 
-Status: Accepted · Date: 2026-12-22 · Milestone: A2 · Amends [0035](0035-an-alarm-interrupts-the-mission-in-progress.md)
+Status: Accepted, amended by [0041](0041-in-real-time-the-simulator-keeps-the-wall-clocks-pace.md) (the simulator's pace in real time) · Date: 2026-12-22 · Milestone: A2 · Amends [0035](0035-an-alarm-interrupts-the-mission-in-progress.md)
 
 ## Context
 Since ADR-0035 an alarm becomes a mission that interrupts the one in progress, but the events of a shift came only from a timeline, a file read before the shift began. A program outside, the bridge to a camera system, had no way to send an alarm to a robot on duty, and a person at the terminal saw a mission only when it ended. ADR-0035 left both to this phase.

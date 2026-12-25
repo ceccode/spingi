@@ -43,7 +43,8 @@ Every significant architectural decision is a file in this folder: `NNNN-title.m
 | [0037](0037-the-ground-stops-a-foot-within-a-physics-step.md) | The ground stops a foot within a physics step, and the Go2's approach asks for no speed its policies stand at | Accepted | A2 |
 | [0038](0038-a-shift-runs-through-the-mcp-server.md) | A shift is checked and run through the MCP server, on files held to the working folder | Accepted | A2 |
 | [0039](0039-the-curb-stays-the-go2s-limit-with-its-cause.md) | The 10 cm curb stays the Go2's stated limit, with its cause: a hind shin caught on the curb's edge | Accepted | A2 |
-| [0040](0040-a-shift-takes-events-from-a-program.md) | A shift takes events from a program while it runs, at the pace of the wall clock | Accepted | A2 |
+| [0040](0040-a-shift-takes-events-from-a-program.md) | A shift takes events from a program while it runs, at the pace of the wall clock | Accepted, amended by 0041 | A2 |
+| [0041](0041-in-real-time-the-simulator-keeps-the-wall-clocks-pace.md) | In real time the simulator keeps the wall clock's pace | Accepted | A2 |
 
 Proposed, to be accepted before the first robot (M4.1): 0013 (locomotion on the robot) and 0014 (where the runtime runs), written in M4.0, the prerequisites milestone that needs no robot. 0015 replaced the simulator half of 0013: the simulator can now walk the robots with learned policies on outdoor ground, while the robot itself will still walk with the vendor's controller. Q14 of the spec (perception on the real robot) is answered in simulation by 0016: `navigate` corrects its drifting pose with AprilTags at known places, read by `MarkerPerceiver`; the drift figures and the tag plan are to be checked with the first lab results. Multi-robot missions (a dog scouting for a humanoid) are out of scope for v0 and would need their own ADR after M4 (see 0012).
 

@@ -4,7 +4,7 @@ What changed for people who use Spingi, newest first. Decisions and their reason
 
 ## Unreleased
 
-A coding agent checks a site and runs a shift through the MCP server (ADR-0038). A program sends events to a running shift and reads its queue (ADR-0040).
+A coding agent checks a site and runs a shift through the MCP server (ADR-0038). A program sends events to a running shift and reads its queue (ADR-0040). In real time the simulator keeps the wall clock's pace (ADR-0041).
 
 ### Added
 
@@ -18,6 +18,7 @@ A coding agent checks a site and runs a shift through the MCP server (ADR-0038).
 
 ### Changed
 
+- **Real time in simulation is real time.** `spingi run --realtime`, `--view` and a shift that listens keep the wall clock's pace: a step sleeps what its computing left of it. Before, the robot's clock fell behind by 14 % gliding and 20 % walking while the robot moved; now it keeps within half a percent on a laptop.
 - An event's text is made inert before `spingi shift` prints it: control characters from outside do not reach the terminal.
 - `episode_summary`, `events` and `frame` find a mission of a shift by its run id. Before, only its folder found it.
 - The `workflow` guide sends an agent to the `shift` guide and the two tools, no longer to `spingi shift` on the command line.

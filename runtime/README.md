@@ -73,7 +73,7 @@ A plan or a scene is a file or the name of a sample (ADR-0027): `spingi run demo
 | `--view` | Opens the MuJoCo viewer in real time. On macOS run through `mjpython`: `uv run mjpython -m spingi.cli run … --view`. |
 | `--record` | Saves a third-person video to `runs/<run_id>/run.mp4`. |
 | `--camera-video` | Saves what the head camera sees, 10 frames per second of simulated time, to `runs/<run_id>/head.mp4` (`sim` adapter, ADR-0017). The viewer plays it in a corner of the 3D view, in step with the replay. It is the clean render from where the camera really is, without `--camera-noise`, and recording it changes nothing in the run. Rendering makes the run 3 to 5 times slower and the episode about 1 MB larger per minute outdoors. |
-| `--realtime` | Simulates at wall-clock speed instead of as fast as possible. |
+| `--realtime` | Simulates at wall-clock speed instead of as fast as possible: a step sleeps what its computing left of it (ADR-0041). |
 | `--zip` | Also writes `runs/<run_id>.zip`, the episode ready to share or to load in the viewer. |
 
 Make targets wrap the common cases:
@@ -407,19 +407,19 @@ uv run spingi shift yard_alarms --events - --for 1h
 ```
 [0:00:00] queue   running nothing, waiting patrol
 [0:00:00] queue   running patrol, waiting nothing
-[0:00:33] event   alarm            camera=cam_pump
+[0:00:39] event   alarm            camera=cam_pump
 [0:00:57] queue   running patrol, waiting check_pump
-[0:00:57] mission patrol           PREEMPTED battery 79 %  r-20261222-...
+[0:00:57] mission patrol           PREEMPTED battery 79 %  r-20261225-...
 [0:00:57] queue   running nothing, waiting check_pump
 [0:00:57] queue   running to dock, waiting check_pump
-[0:01:39] transit to dock          SUCCESS  battery 69 %  r-20261222-...
+[0:01:39] transit to dock          SUCCESS  battery 69 %  r-20261225-...
 [0:01:39] queue   running nothing, waiting check_pump
 [0:01:39] queue   running check_pump, waiting nothing
-[0:02:34] mission check_pump       SUCCESS  battery 48 %  r-20261222-...
+[0:02:34] mission check_pump       SUCCESS  battery 48 %  r-20261225-...
 [0:02:34] queue   running nothing, waiting nothing
 ```
 
-- **Real time.** A shift that listens runs at the pace of the wall clock, as a robot does: an event has no place in a wait that passes at once. Its report says `live`, and it cannot be run again with the same result: measure with a timeline. The simulator keeps the pace while the robot stands and falls behind while it moves, by 14 % gliding and 20 % walking on a laptop: it sleeps a tick's length on top of computing it. The times of a shift are the robot's, so a time to a look read on a wall clock is that much longer.
+- **Real time.** A shift that listens runs at the pace of the wall clock, as a robot does: an event has no place in a wait that passes at once. Its report says `live`, and it cannot be run again with the same result: measure with a timeline. The times of a shift are the robot's, and in simulation the robot's clock keeps within half a percent of the wall clock on a laptop (ADR-0041): a time to a look is what a wall clock reads.
 - **The event's time** is the moment it arrives, so the measure still counts from the event to the first look. A standing robot takes it in within half a second, a walking one at the end of its step.
 - **The queue** is printed at every change, what runs and what waits, and the shift's log holds it as `shift.queue`. A line that is not an event is printed and logged with its reason, and stops nothing.
 - **The end.** The shift ends when its time is over, when the input ends and nothing else is due, or at Ctrl+C.

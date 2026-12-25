@@ -141,7 +141,7 @@ if __name__ == "__main__":
 
 - Run it where the package is installed: `uv run --with "spingi[sim]" python connector.py`, in the working folder.
 - `feed.post(name, **data)` takes the name and the data a trigger matches, from any thread, and refuses what a site could not hold. The event's time is the moment it is posted.
-- A shift that listens runs in real time: eight hours take eight hours, and a mission takes as long as the robot walks. In simulation a little longer: the robot's clock falls behind the wall clock while the robot moves, about a fifth when it walks, and the report's times are the robot's. The report says `live`, and the shift cannot be run again with the same result. Measure with a timeline first.
+- A shift that listens runs in real time: eight hours take eight hours, and a mission takes as long as the robot walks. The report's times are the robot's, and in simulation its clock keeps the wall clock's pace. The report says `live`, and the shift cannot be run again with the same result. Measure with a timeline first.
 - The shift's log tells the queue at every change, `shift.queue`: what runs and what waits, most urgent first. That is the state to show a person.
 - The shift ends when its time is over, when the feed is closed and nothing else is due, or at Ctrl+C, which stops the robot; the report is written each time.
 - Without Python: `spingi shift <site> --events -` reads one JSON line per event on standard input, `{"name": "alarm", "data": {"camera": "cam_door"}}`, and prints the queue.
