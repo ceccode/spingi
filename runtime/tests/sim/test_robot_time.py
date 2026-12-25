@@ -4,8 +4,12 @@ the real robot would be, and nothing spins while the run waits."""
 import asyncio
 import time
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from spingi.adapters.sim_mujoco import SimAdapter
+from spingi.adapters.sim_mujoco import adapter as sim_adapter
 from spingi.core.events import EventLog
 from spingi.core.human import ScriptedHuman
 from spingi.core.plan import Step, TaskPlan
@@ -78,4 +82,51 @@ async def test_turning_into_an_obstacle_stops_instead_of_spinning(monkeypatch):
     await adapter.walk_to(Pose2D(x=0.5, y=0, yaw=1.57), max_speed=0.5)
     assert adapter.blocked_by == "obs_test" and adapter.mode == "idle"
     assert adapter.ticks < 100  # walked 0.5 m (50 ticks), then stopped at the first blocked turn step
+    adapter.close()
+
+
+COST_S = 0.005  # what the machine of these tests takes to compute a step
+
+
+def wall_clock(monkeypatch) -> tuple[list[float], list[float]]:
+    """A wall clock for real time: a sleep moves it by what was asked and by the computing of the step after it.
+    Its reading and the sleeps asked."""
+    wall, slept, yield_now = [100.0], [], asyncio.sleep
+
+    async def sleep(seconds):
+        slept.append(seconds)
+        wall[0] += seconds + COST_S
+        await yield_now(0)
+
+    monkeypatch.setattr(sim_adapter, "time", SimpleNamespace(monotonic=lambda: wall[0]))
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    return wall, slept
+
+
+async def test_in_real_time_a_walk_and_a_wait_take_on_the_wall_clock_what_they_take_on_the_robots(monkeypatch):
+    wall, _ = wall_clock(monkeypatch)
+    adapter = SimAdapter(LAB, realtime=True)
+    began = wall[0]
+    await adapter.walk_to(Pose2D(x=1.0, y=0.0), max_speed=0.5)
+    assert adapter.sim_time_s >= 2.0  # a hundred ticks: a quarter more on the wall clock if each were slept whole
+    assert wall[0] - began - adapter.sim_time_s == pytest.approx(COST_S, abs=1e-6)  # only the last computing
+    await adapter.wait(1.0)  # four steps of a quarter of a second
+    assert adapter.sim_time_s >= 3.0 and wall[0] - began - adapter.sim_time_s == pytest.approx(COST_S, abs=1e-6)
+    adapter.close()
+
+
+async def test_in_real_time_a_short_pause_is_recovered_and_a_long_one_is_given_up(monkeypatch):
+    wall, slept = wall_clock(monkeypatch)
+    adapter = SimAdapter(LAB, realtime=True)
+    began = wall[0]
+    await adapter.walk_to(Pose2D(x=0.5, y=0.0), max_speed=0.5)
+    wall[0] += SimAdapter.MAX_BEHIND_S / 2  # the next ticks sleep less, until the two clocks meet again
+    await adapter.walk_to(Pose2D(x=1.0, y=0.0), max_speed=0.5)
+    assert wall[0] - began - adapter.sim_time_s == pytest.approx(COST_S, abs=1e-6)
+    wall[0] += 3.0  # a camera frame drawn, a person who answers: a robot that sprinted to recover it would be wrong
+    del slept[:]
+    await adapter.walk_to(Pose2D(x=1.5, y=0.0), max_speed=0.5)
+    assert slept[0] == 0.0 and slept[1:] == pytest.approx([adapter.dt - COST_S] * (len(slept) - 1))
+    # the pause stays, less the tick that passed in it
+    assert wall[0] - began - adapter.sim_time_s == pytest.approx(3.0 + 2 * COST_S - adapter.dt, abs=1e-6)
     adapter.close()
