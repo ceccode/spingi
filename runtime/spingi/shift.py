@@ -541,7 +541,7 @@ class _Shift:
                 self.queue.append(_Due(trigger.mission, due_s, priority, self._seq))
                 self.log.emit("mission.due", mission=trigger.mission, due_s=round(due_s, 3), priority=priority)
         while self.timeline and self.timeline[0].at_s <= now + TIME_EPS_S:
-            self._receive(self.timeline.pop(0))
+            self._receive(self.timeline.pop(0), now)
         if self.feed is not None:
             for line, problem in self.feed.take_invalid():
                 self.log.emit("event.invalid", line=line, reason=problem)
@@ -549,7 +549,7 @@ class _Shift:
                 self._posted += 1
                 at_s = now if arrival.at_s is None else min(arrival.at_s, now)  # one posted before the shift: now
                 self._receive(
-                    ExternalEvent(id=f"e{self._posted}", name=arrival.name, at_s=round(at_s, 3), data=arrival.data)
+                    ExternalEvent(id=f"e{self._posted}", name=arrival.name, at_s=round(at_s, 3), data=arrival.data), now
                 )
         self._tell()
 
@@ -570,9 +570,11 @@ class _Shift:
             self._told = told
             self.log.emit("shift.queue", **told)
 
-    def _receive(self, event: ExternalEvent) -> None:
-        """An event becomes the mission of the first trigger that waits for it; with none, it is recorded and left."""
-        record = EventRecord(**event.model_dump(), received_s=round(self.now(), 3), outcome="unmatched")
+    def _receive(self, event: ExternalEvent, now: float) -> None:
+        """An event becomes the mission of the first trigger that waits for it; with none, it is recorded and left.
+        `now` is the time it is taken in at: one reading for the event's time and this one, or a live clock moves
+        between the two."""
+        record = EventRecord(**event.model_dump(), received_s=round(now, 3), outcome="unmatched")
         self.records[event.id] = record
         self.log.emit("event.received", event=event.id, name=event.name, at_s=event.at_s, data=event.data)
         trigger = next((t for t in self.site.file.triggers if t.matches(event.name, event.data)), None)
