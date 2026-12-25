@@ -687,13 +687,14 @@ async def test_an_event_posted_to_a_standing_robot_ends_its_wait_and_becomes_a_m
     monkeypatch.setattr("spingi.shift.LIVE_SLICE_S", 0.05)
     feed = EventFeed()
     posting = threading.Timer(0.2, feed.post, args=("alarm",), kwargs={"camera": "cam_gate"})  # another thread
-    posting.start()
-    report = await live(
-        work,
-        alarm_site(work, triggers=ONLY_ALARMS),
-        feed,
-        on_event=lambda e: feed.close() if e.kind == "mission.end" else None,  # nothing more will come
-    )
+
+    def seen(e):
+        if e.kind == "shift.start":
+            posting.start()  # counted from the shift's start, not the test's: a slow machine does not move it
+        elif e.kind == "mission.end":
+            feed.close()  # nothing more will come
+
+    report = await live(work, alarm_site(work, triggers=ONLY_ALARMS), feed, on_event=seen)
     assert (report.live, report.status, report.ok) == (True, "completed", True)
     assert ran(report) == [("mission", "check_gate", "success")]
     (event,) = report.events
