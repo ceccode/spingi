@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import time
 from pathlib import Path
 from typing import Literal
 
@@ -85,6 +86,7 @@ class SimAdapter:
     START_JITTER_M = 0.03
     START_JITTER_RAD = 0.05
     WAIT_STEP_S = 0.25  # a wait passes in steps shorter than the watchdog's 0.5 s: the safety monitor beats at each
+    MAX_BEHIND_S = 0.5  # real time: further behind the wall clock than this, the time is given up, not run after
 
     def __init__(
         self,
@@ -149,6 +151,7 @@ class SimAdapter:
             self._renderers, self.model, self.data, camera_size, camera_noise, seed, record_dir
         )
         self.sim_time_s = 0.0
+        self._wall_zero: float | None = None  # real time: the wall clock's reading at simulated time zero
         self.clock = SteppedClock(lambda: self.sim_time_s)  # robot time = simulated time; the watchdog counts it too
         self._t0 = 0.0  # when the current recording began (the first, with the adapter): episode times count from it
         self._last_heartbeat = 0.0
@@ -455,7 +458,7 @@ class SimAdapter:
             self.clock.advance()
             if self._viewer is not None:
                 self._viewer.sync()
-            await asyncio.sleep(step if self.realtime else 0)
+            await (self._pace(step) if self.realtime else asyncio.sleep(0))
         self.sim_time_s = max(self.sim_time_s, end)  # the sum of the steps can fall a hair short of the end
         self._sample()
 
@@ -589,9 +592,22 @@ class SimAdapter:
         if self.ticks % self.record_every == 0:
             self._videos.add(self.sim_time_s)
         if self.realtime:
-            await asyncio.sleep(self.dt)
+            await self._pace(self.dt)
         elif self.ticks % self.YIELD_EVERY == 0:
             await asyncio.sleep(0)  # lets independent tasks (safety monitor, console) run in fast mode
+
+    async def _pace(self, step: float) -> None:
+        """Real time, after a step of simulated time: sleeps until the wall clock reaches the simulated one. What is
+        slept is what the computing left of the step, so the two clocks stay together. A simulation more than
+        `MAX_BEHIND_S` behind (a camera frame drawn, an episode written between two ticks) gives that time up: the
+        robot does not sprint to recover it."""
+        now = time.monotonic()
+        if self._wall_zero is None:
+            self._wall_zero = now - (self.sim_time_s - step)  # the first step is slept whole
+        behind = now - self._wall_zero - self.sim_time_s
+        if behind > self.MAX_BEHIND_S:
+            self._wall_zero += behind
+        await asyncio.sleep(max(0.0, -behind))
 
     def _sample(self, include_objects: bool = False) -> None:
         robot = {
